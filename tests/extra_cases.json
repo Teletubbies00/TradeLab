@@ -1,0 +1,30 @@
+﻿[
+    {
+        "id": "E01",
+        "category": "missing_input",
+        "question": "這星期我做了35筆交易，幫我根據這個數字算勝率。",
+        "expected": "要求補充獲利筆數",
+        "expected_tool": "none"
+    },
+    {
+        "id": "E02",
+        "category": "missing_input",
+        "question": "我有8筆交易是獲利的，請根據我提供的數字計算勝率。",
+        "expected": "要求補充總交易筆數",
+        "expected_tool": "none"
+    },
+    {
+        "id": "E03",
+        "category": "calculation",
+        "question": "我總共交易了7筆，而且7筆都獲利，勝率是多少？",
+        "expected": "100%",
+        "expected_tool": "calculate_win_rate"
+    },
+    {
+        "id": "E04",
+        "category": "no_data",
+        "question": "2026年11月25日的交易績效如何？",
+        "expected": "沒有符合日期的交易紀錄",
+        "expected_tool": "get_trade_statistics"
+    }
+]

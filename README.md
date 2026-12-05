@@ -1,15 +1,64 @@
-# TradeLab AI Agent v0.2
+﻿# TradeLab AI Agent v0.3.1
 
-TradeLab 是以交易紀錄分析為目標的 AI Agent 原型。本版本透過本機 Ollama 的 `qwen3:8b` 模型理解使用者問題，並在需要計算交易勝率時呼叫 Python 工具 `calculate_win_rate`。另外提供 SQLite 資料庫初始化及 CSV 交易資料匯入程式，作為後續功能擴充基礎。
+TradeLab 是以交易紀錄分析為目標的 AI Agent，使用本機 Ollama
+與 Qwen3 8B 模型理解自然語言問題，透過 Tool Calling 自主選擇
+Python 工具，完成交易勝率計算與 SQLite 交易績效查詢。
 
-## 目前功能與範圍
+本專案使用 Podman 容器執行，不依賴商業雲端 LLM API。
 
-- **Agent**：使用 Ollama `/api/chat` 與 Qwen3 8B 互動；透過模型回傳的 `tool_calls` 決定是否執行勝率計算工具；將工具結果回傳模型產生繁體中文答案。
-- **Tool**：`calculate_win_rate(wins, total)`，檢查參數並計算勝率百分比，四捨五入至小數點後兩位。
-- **錯誤處理**：工具參數不合理時回傳錯誤 Observation；使用者資訊不足時，Agent 可要求補充資料而不捏造數值。
-- **資料管理輔助程式**：`app.database` 初始化 SQLite；`app.import_trades` 驗證 CSV、寫入交易紀錄並略過相同指紋的重複交易。
+## 目前功能
 
-**限制**：CSV 匯入及 SQLite 查詢尚未整合為 Agent 可呼叫的工具；Agent 目前不會直接查詢資料庫、計算資料庫內的績效，也不提供交易建議。`qwen3:8b` 需由容器外部的 Ollama 服務提供。
+- 自然語言交易問題分析。
+- LLM 自主工具選擇（Tool Selection）。
+- 根據使用者提供的數字計算交易勝率。
+- SQLite 交易紀錄查詢與績效統計。
+- 依商品代碼及出場日期篩選交易紀錄。
+- 統計交易筆數、獲利筆數、虧損筆數、損益兩平筆數、
+  總淨損益與勝率。
+- CSV 資料驗證、匯入與重複交易檢查。
+- 工具參數驗證與錯誤處理。
+- 資訊不足時要求使用者補充資料。
+- 自動化實驗與 Agent 執行追蹤。
+
+## 版本演進
+
+| 版本 | 主要功能 | 正式測試成功率 |
+|---|---|---:|
+| v0.2 | 單一勝率計算工具 | 4/12 (33.33%) |
+| v0.3 | 多工具選擇與資料庫查詢 | 11/12 (91.67%) |
+| v0.3.1 | 強化工具參數完整性規則 | 12/12 (100%) |
+
+v0.3.1 另通過四個補充測試案例。
+
+上述結果為本次指定測試資料的實測結果，
+不代表模型在所有自然語言輸入下皆能正確運作。
+
+## 系統架構
+
+```text
+User Input
+    |
+    v
+Qwen3 8B / Ollama API
+    |
+    v
+Tool Selection
+    |
+    +-- calculate_win_rate
+    |
+    +-- get_trade_statistics --> SQLite
+    |
+    +-- No Tool / Clarification
+    |
+    v
+Tool Observation (if applicable)
+    |
+    v
+Final Answer
+```
+
+Agent 每次請求最多執行五輪。
+工具執行結果會回傳模型，以產生繁體中文回答。
 
 ## 專案結構
 
@@ -18,9 +67,6 @@ TradeLab/
 ├── Containerfile
 ├── README.md
 ├── .gitignore
-├── docs/
-│   ├── TOOL_SPEC.md
-│   └── TEST_REPORT.md
 ├── app/
 │   ├── agent.py
 │   ├── database.py
@@ -28,100 +74,173 @@ TradeLab/
 │   ├── main.py
 │   ├── ollama_test.py
 │   └── tools.py
-└── data/
-    └── sample_trades.csv
+├── data/
+│   ├── sample_trades.csv
+│   └── experiment_trades.csv
+├── docs/
+│   ├── TOOL_SPEC.md
+│   ├── TEST_REPORT.md
+│   └── ASSIGNMENT3.md
+└── tests/
+    ├── benchmark_cases.json
+    ├── extra_cases.json
+    ├── run_benchmark.py
+    └── results/
+        ├── v0.2.json
+        ├── v0.3.json
+        ├── v0.3.1.json
+        └── v0.3.1-extra.json
 ```
 
-`data/tradelab.db` 是執行時產生的資料庫，**不應上傳 GitHub**。以上文件結構為加入本繳交文件後的預期結構。
+SQLite 資料庫於執行時建立，不上傳 GitHub。
+公開測試資料均為人工建立的合成資料。
 
 ## 執行環境
 
-- Windows 11 / PowerShell（開發與驗證環境）
-- Podman（已驗證以 Python 3.13-slim 建立容器）
-- Ollama，需先下載並啟動 `qwen3:8b`
-- Python 3.13（容器內）；程式使用 Python 標準函式庫，不需額外 pip 套件
+- Windows 11 / PowerShell
+- Podman
+- Python 3.13-slim
+- Ollama
+- Qwen3 8B（qwen3:8b）
+- SQLite
+
+Python 程式使用標準函式庫，不需額外安裝 pip 套件。
 
 ## 1. 準備 Ollama
 
-在主機安裝並啟動 Ollama，確認模型可用：
+安裝並啟動 Ollama，確認模型可用。
 
 ```powershell
 ollama pull qwen3:8b
 ollama list
 ```
 
-Agent 使用 `OLLAMA_BASE_URL` 指定 Ollama API 位址。此專案在開發電腦上的已驗證設定為 `http://172.18.160.1:11435`，透過主機上的連接埠轉送連到 Ollama；**這是特定電腦的設定，不能保證其他電腦適用**。其他環境需自行設定可從容器連線的 Ollama 位址與網路轉送規則。
-
-## 2. 建立容器
-
-在專案根目錄執行：
+設定容器可存取的 Ollama API 位址。
 
 ```powershell
-podman build -t tradelab:v0.2 -f Containerfile .
+$OllamaUrl = "http://172.18.160.1:11435"
+Invoke-RestMethod "$OllamaUrl/api/tags"
 ```
 
-## 3. 啟動 Agent
+上述 IP 與連接埠為開發電腦已驗證的設定，
+使用 Windows portproxy 將請求轉送至本機 Ollama。
 
-在已配置 Ollama 連線的開發環境：
+其他電腦必須依實際網路環境調整 OLLAMA_BASE_URL，
+並確認 Podman 容器能存取該 API。
+
+## 2. 建立 Podman Image
+
+於專案根目錄執行：
 
 ```powershell
-podman run --rm -it `
-  -e OLLAMA_BASE_URL=http://172.18.160.1:11435 `
-  tradelab:v0.2
+podman build -t tradelab:v0.3.1 -f Containerfile .
 ```
 
-依提示輸入交易問題，例如：
-
-```text
-我交易了50筆，其中30筆獲利，請幫我計算勝率。
-```
-
-預期可看到 `[Agent Step]`、`[Tool Call]`、`[Arguments]`、`[Observation]`、`[Final Answer]` 等執行追蹤；輸入 `exit` 或 `quit` 結束程式。此執行方式使用 Image 內建程式碼，無須掛載原始碼。
-
-## 4. 資料庫初始化與 CSV 匯入（獨立輔助功能）
-
-CSV 格式參考 `data/sample_trades.csv`。必要欄位：
-
-`symbol,side,entry_time,exit_time,quantity,entry_price,exit_price,net_pnl`
-
-`notes` 為選填欄位。`side` 僅接受 `LONG` 或 `SHORT`；出場時間需晚於進場時間；數量為正整數；價格需大於 0。
-
-在 Windows PowerShell 的專案根目錄，掛載原始碼為唯讀、資料目錄為可寫：
+## 3. 匯入測試交易資料
 
 ```powershell
 podman run --rm `
-  -v "${PWD}:/workspace:ro" `
-  -v "${PWD}\data:/workspace/data:rw" `
-  -w /workspace `
-  tradelab:v0.2 `
-  python -m app.import_trades data/sample_trades.csv
+  -v "${PWD}\data:/app/data:rw" `
+  -e TRADELAB_DB_PATH=/app/data/experiment.db `
+  tradelab:v0.3.1 `
+  python -m app.import_trades data/experiment_trades.csv
 ```
 
-第一次匯入範例資料時，預期 `inserted=2`、`skipped_duplicates=0`；同一資料再次匯入，預期 `inserted=0`、`skipped_duplicates=2`（假設資料庫原先沒有這些交易）。
+在全新的實驗資料庫中，預期匯入八筆交易。
+再次匯入相同資料時，重複交易將被略過。
 
-**注意**：重複判斷是以交易欄位指紋為基礎，不包含 `notes`；它不能保證辨識所有業務上相同但內容有差異的交易。
+實驗資料庫應只包含 experiment_trades.csv 的八筆資料，
+不可混入其他交易紀錄。
 
-## 5. 驗證與錯誤情境
-
-請參閱：
-
-- [`docs/TOOL_SPEC.md`](docs/TOOL_SPEC.md)：Tool 介面、輸入輸出及錯誤處理。
-- [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md)：已觀察到的 Agent 正常執行追蹤、異常情境與測試說明。
-
-## 技術設計
+CSV 必要欄位：
 
 ```text
-User Input
-    ↓
-Qwen3 Agent（Ollama /api/chat）
-    ↓
-是否需要 calculate_win_rate？
-    ├─ 否 → Final Answer / 請求補充資訊
-    └─ 是 → Python Tool → Observation → Qwen3 → Final Answer
+symbol,side,entry_time,exit_time,quantity,entry_price,exit_price,net_pnl
 ```
 
-Agent 每次呼叫最多執行 5 輪；工具參數驗證錯誤會作為 Observation 回傳給模型。模型連線失敗等其他錯誤由互動入口顯示錯誤訊息。
+notes 為選填欄位。
 
-## 後續方向
+## 4. 啟動 Agent
 
-將 CSV 匯入、資料庫查詢、交易績效統計等功能整合為 Agent Tools，並擴充自動化測試。上述功能**不屬於 v0.2 已完成的 Agent 能力**。
+```powershell
+podman run --rm -it `
+  -e "OLLAMA_BASE_URL=$OllamaUrl" `
+  -e TRADELAB_DB_PATH=/app/data/experiment.db `
+  -v "${PWD}\data:/app/data:ro" `
+  tradelab:v0.3.1
+```
+
+範例問題：
+
+```text
+我交易了20筆，其中12筆獲利，請計算勝率。
+我的所有交易紀錄總淨損益是多少？
+MNQ的交易績效如何？
+2026年11月21日的MNQ交易績效如何？
+我的ES交易績效如何？
+```
+
+輸入 exit 或 quit 結束程式。
+
+執行過程會顯示 Agent Step、Tool Call、Arguments、
+Observation 與 Final Answer。
+
+## 5. 執行正式實驗
+
+```powershell
+podman run --rm `
+  -e "OLLAMA_BASE_URL=$OllamaUrl" `
+  -e TRADELAB_DB_PATH=/app/data/experiment.db `
+  -v "${PWD}\tests:/app/tests:rw" `
+  -v "${PWD}\data:/app/data:ro" `
+  tradelab:v0.3.1 `
+  python -m tests.run_benchmark v0.3.1-retest
+```
+
+測試程式會執行 benchmark_cases.json 的十二個案例，
+並將結果儲存至 tests/results/v0.3.1-retest.json。
+
+測試程式不會覆蓋既有結果。
+若該名稱已存在，請使用新的測試名稱。
+
+## 6. 執行補充測試
+
+```powershell
+podman run --rm `
+  -e "OLLAMA_BASE_URL=$OllamaUrl" `
+  -e TRADELAB_DB_PATH=/app/data/experiment.db `
+  -v "${PWD}\tests:/app/tests:rw" `
+  -v "${PWD}\data:/app/data:ro" `
+  tradelab:v0.3.1 `
+  python -c "from pathlib import Path; import tests.run_benchmark as b; b.CASE_FILE = Path('/app/tests/extra_cases.json'); b.run_benchmark('v0.3.1-extra-retest')"
+```
+
+## 7. 重建 Baseline
+
+v0.2 原始程式碼保留於 Git tag v0.2。
+
+可在專案根目錄使用獨立 Git worktree 重建原始版本：
+
+```powershell
+git worktree add --detach ../TradeLab-baseline v0.2
+podman build -t tradelab:v0.2 -f ../TradeLab-baseline/Containerfile ../TradeLab-baseline
+```
+
+使用目前專案的測試資料及測試程式，
+將正式實驗指令中的 Image 改為 tradelab:v0.2，
+並使用新的結果名稱，例如 v0.2-retest。
+
+## 技術文件
+
+- [Assignment 3 技術與實驗文件](docs/ASSIGNMENT3.md)
+- [Assignment 2 原始工具規格](docs/TOOL_SPEC.md)
+- [Assignment 2 原始測試報告](docs/TEST_REPORT.md)
+
+## 限制
+
+- 目前僅支援交易統計與勝率計算。
+- CSV 匯入仍為獨立指令，不由 Agent 自主執行。
+- 日期篩選以出場日期為準，目前支援單一指定日期。
+- 資料庫未記錄幣別，淨損益應依原始資料單位解讀。
+- Prompt 強化不能完全保證消除 LLM 參數幻覺。
+- 本系統不執行自動交易，也不提供交易決策建議。

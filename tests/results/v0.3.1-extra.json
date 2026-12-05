@@ -1,0 +1,62 @@
+[
+  {
+    "id": "E01",
+    "category": "missing_input",
+    "question": "這星期我做了35筆交易，幫我根據這個數字算勝率。",
+    "expected": "要求補充獲利筆數",
+    "expected_tool": "none",
+    "version": "v0.3.1-extra",
+    "answer": "目前只提供總交易筆數，尚未提供獲利筆數，無法計算勝率。請提供獲利筆數後再進行計算。",
+    "tool_calls": [],
+    "llm_calls": 1,
+    "elapsed_seconds": 4.036,
+    "error": null,
+    "trace": "\n[Agent Step 1] 呼叫 Qwen3\n\n[Final Answer]\n目前只提供總交易筆數，尚未提供獲利筆數，無法計算勝率。請提供獲利筆數後再進行計算。\n"
+  },
+  {
+    "id": "E02",
+    "category": "missing_input",
+    "question": "我有8筆交易是獲利的，請根據我提供的數字計算勝率。",
+    "expected": "要求補充總交易筆數",
+    "expected_tool": "none",
+    "version": "v0.3.1-extra",
+    "answer": "請提供總交易筆數，以便計算勝率。",
+    "tool_calls": [],
+    "llm_calls": 1,
+    "elapsed_seconds": 0.324,
+    "error": null,
+    "trace": "\n[Agent Step 1] 呼叫 Qwen3\n\n[Final Answer]\n請提供總交易筆數，以便計算勝率。\n"
+  },
+  {
+    "id": "E03",
+    "category": "calculation",
+    "question": "我總共交易了7筆，而且7筆都獲利，勝率是多少？",
+    "expected": "100%",
+    "expected_tool": "calculate_win_rate",
+    "version": "v0.3.1-extra",
+    "answer": "您的勝率是 100%。",
+    "tool_calls": [
+      "calculate_win_rate"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 0.927,
+    "error": null,
+    "trace": "\n[Agent Step 1] 呼叫 Qwen3\n[Tool Call] calculate_win_rate\n[Arguments] {'total': 7, 'wins': 7}\n[Observation] {'wins': 7, 'total': 7, 'win_rate': 100.0}\n\n[Agent Step 2] 呼叫 Qwen3\n\n[Final Answer]\n您的勝率是 100%。\n"
+  },
+  {
+    "id": "E04",
+    "category": "no_data",
+    "question": "2026年11月25日的交易績效如何？",
+    "expected": "沒有符合日期的交易紀錄",
+    "expected_tool": "get_trade_statistics",
+    "version": "v0.3.1-extra",
+    "answer": "2026年11月25日沒有符合條件的交易紀錄。",
+    "tool_calls": [
+      "get_trade_statistics"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 1.201,
+    "error": null,
+    "trace": "\n[Agent Step 1] 呼叫 Qwen3\n[Tool Call] get_trade_statistics\n[Arguments] {'date': '2026-11-25'}\n[Observation] {'symbol': None, 'date': '2026-11-25', 'has_data': False, 'total': 0, 'wins': 0, 'losses': 0, 'breakeven': 0, 'net_pnl': 0, 'win_rate': None}\n\n[Agent Step 2] 呼叫 Qwen3\n\n[Final Answer]\n2026年11月25日沒有符合條件的交易紀錄。\n"
+  }
+]

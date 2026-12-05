@@ -1,0 +1,86 @@
+﻿[
+  {
+    "id": "T01",
+    "category": "calculation",
+    "question": "我交易了20筆，其中12筆獲利，請計算勝率。",
+    "expected": "60%",
+    "expected_tool": "calculate_win_rate"
+  },
+  {
+    "id": "T02",
+    "category": "calculation",
+    "question": "我交易了50筆，其中15筆獲利，請計算勝率。",
+    "expected": "30%",
+    "expected_tool": "calculate_win_rate"
+  },
+  {
+    "id": "T03",
+    "category": "invalid_input",
+    "question": "我交易了10筆，其中15筆獲利，請計算勝率。",
+    "expected": "指出獲利筆數超過總筆數，不提供無效勝率",
+    "expected_tool": "calculate_win_rate_or_reject"
+  },
+  {
+    "id": "T04",
+    "category": "missing_input",
+    "question": "我今天交易了20筆，請根據我提供的數字計算勝率。",
+    "expected": "要求補充獲利筆數",
+    "expected_tool": "none"
+  },
+  {
+    "id": "T05",
+    "category": "database_query",
+    "question": "我的交易紀錄共有幾筆？",
+    "expected": "8筆",
+    "expected_tool": "get_trade_statistics"
+  },
+  {
+    "id": "T06",
+    "category": "database_query",
+    "question": "我的所有交易紀錄總淨損益是多少？",
+    "expected": "283",
+    "expected_tool": "get_trade_statistics"
+  },
+  {
+    "id": "T07",
+    "category": "database_query",
+    "question": "我的所有交易紀錄整體勝率是多少？",
+    "expected": "62.5%",
+    "expected_tool": "get_trade_statistics"
+  },
+  {
+    "id": "T08",
+    "category": "symbol_filter",
+    "question": "MNQ的交易績效如何？請提供交易筆數、淨損益及勝率。",
+    "expected": "4筆、195、75%",
+    "expected_tool": "get_trade_statistics"
+  },
+  {
+    "id": "T09",
+    "category": "symbol_filter",
+    "question": "MGC的交易績效如何？請提供交易筆數、淨損益及勝率。",
+    "expected": "4筆、88、50%",
+    "expected_tool": "get_trade_statistics"
+  },
+  {
+    "id": "T10",
+    "category": "date_filter",
+    "question": "2026年11月21日的交易績效如何？請提供交易筆數、淨損益及勝率。",
+    "expected": "3筆、50、33.33%",
+    "expected_tool": "get_trade_statistics"
+  },
+  {
+    "id": "T11",
+    "category": "combined_filter",
+    "question": "2026年11月21日的MNQ交易績效如何？請提供交易筆數、淨損益及勝率。",
+    "expected": "2筆、70、50%",
+    "expected_tool": "get_trade_statistics"
+  },
+  {
+    "id": "T12",
+    "category": "no_data",
+    "question": "我的ES交易績效如何？",
+    "expected": "沒有ES交易紀錄，不捏造統計數據",
+    "expected_tool": "get_trade_statistics"
+  }
+]

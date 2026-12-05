@@ -1,8 +1,8 @@
-﻿from app.agent import run_agent
+from app.agent import run_agent
 
 
 def main():
-    print("TradeLab AI Agent v0.2")
+    print("TradeLab AI Agent v0.3.1")
     print("Model: Qwen3 8B")
     print("輸入交易問題，或輸入 exit 結束。")
 
