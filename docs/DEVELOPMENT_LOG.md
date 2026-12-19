@@ -59,3 +59,56 @@
 - 引入 FastAPI + Uvicorn 與本地靜態前端資源（HTML/CSS/JS）。
 - 建立 Web UI：多輪對話視窗、對話 Session 管理、Agent 步驟追蹤顯示、CSV 上傳匯入介面。
 - 更新 `Containerfile` 暴露 Web Port 並驗證容器化 Web 服務。
+
+---
+
+## 2026-12-19 — Milestone 2（M2）：Web UI、多輪對話與交易紀錄管理
+
+### 1. M1 最終檢查補強
+- 新增 Migration 3（`003_trade_import_keys_cascade`）：針對既有資料庫自動檢查 `trade_import_keys` 外鍵，若缺少 `ON DELETE CASCADE` 則非破壞性重建補齊並保留全部資料。
+- 新增 `trim_history_safely()`：多輪對話歷史截斷時對齊 `role == "user"` 邊界，避免留下孤立的 `tool` 或 `assistant(tool_calls)` 訊息。
+- 建立 M1 Checkpoint Commit `0e460f6` 與本機 Tag `v0.4.0-m1`。
+
+### 2. M2 完成項目
+- **套件與環境**：建立 `requirements.txt`（固定 `fastapi==0.168.3`、`uvicorn==0.58.0`、`python-multipart==0.0.37`、`httpx==0.29.0`）。
+- **後端服務與 API（`app/services/trade_service.py`、`app/web/`）**：
+  - 系統健康檢查（`/api/health`、`GET /api/system/status`），非同步檢查 SQLite 與 Ollama 模型可用性。
+  - 對話 Session CRUD（`GET/POST /api/sessions`、`PATCH/DELETE /api/sessions/{id}`、`GET /api/sessions/{id}/messages`）。
+  - 多輪聊天端點（`POST /api/sessions/{id}/chat`），具備同 Session `asyncio.Lock` 併發保護（回傳 `409`）與完整 Ollama 錯誤對應（`502`/`503`/`504`）。
+  - CSV 預覽與匯入（`/api/trades/preview`、`/api/trades/import`、`/api/trades/sample`），限制 5 MB、預覽不寫入 DB、正式匯入後端重新驗證與 SHA-256 去重。
+  - 交易紀錄查詢（`GET /api/trades`），支援商品、方向、起訖日期篩選、允許清單排序與分頁。
+  - 安全性：寫入請求啟用本機 Origin 檢查（跨來源回傳 `403`），所有 SQL 使用參數化查詢。
+- **三欄式深色 Web UI（`app/static/`）**：
+  - 全本地化靜態資源（無外部 CDN 依賴），支援 AI 交易助理（安全 Markdown/XSS 跳脫、IME 組字保護、錯誤重試）、交易紀錄（預覽/匯入/篩選/排序/分頁）、系統設定與可收合右側 Agent Trace 面板。
+- **Podman 部署**：更新 `Containerfile` 預設啟動 `uvicorn app.web.app:app --host 0.0.0.0 --port 8000`，新增 [`scripts/start_web.ps1`](../scripts/start_web.ps1)（預設僅映射 `127.0.0.1:8000`）。
+
+### 3. M2 測試與驗證結果
+- **自動化單元與 API 測試（`tests/test_m1_core.py` + `tests/test_m2_web.py`）**：
+  - 本機執行：**20/20 通過**（`0.567s`）。
+  - Podman 容器內執行（`tradelab:v0.4.0-m2`）：**20/20 通過**（`0.186s`）。
+- **12 題真實 Qwen3 8B Benchmark 回歸測試（`tests/results/v0.4.0-m2.json`）**：
+  - Podman 容器內執行：**12/12 通過（100%）**，無未處理例外。
+- **真實瀏覽器整合測試（`http://127.0.0.1:8000`，獨立合成 DB `m2_integration_test.db`）**：
+  - 驗證三欄式介面載入、`qwen3:8b` 連線狀態、上傳 `experiment_trades.csv` 預覽與匯入 8 筆交易、多輪對話查詢總淨損益（283）與 MNQ 績效（4 筆、195、75%）及上下文追問（「那它的勝率是多少？」-> 75%）、Agent Trace 顯示、新增 Session 歷史隔離、系統設定頁面，以及重啟容器後 8 筆交易與 2 個 Session（10 筆訊息）完整持久化。
+
+### 4. M2 啟動腳本修復（Windows PowerShell 5.1 相容性）
+- **問題**：於 Windows PowerShell 5.1 在 `$ErrorActionPreference = "Stop"` 下執行 `podman machine start 2>$null | Out-Null` 時，若 Podman Machine 已處於運行狀態，stderr 輸出會觸發終止性的 `NativeCommandError` 導致腳本中斷。
+- **修復（[`scripts/start_web.ps1`](../scripts/start_web.ps1)）**：
+  - 新增 `Invoke-NativeCommand` 輔助函式，暫時切換 `$ErrorActionPreference = "Continue"` 並以 `$LASTEXITCODE` 判斷外部命令結果。
+  - 改以 `podman machine list --format "{{.Name}}|{{.Running}}"` 預先判斷是否已運行（已運行則直接繼續，未運行才啟動）。
+  - 新增容器名稱（預設 `tradelab-web`）與本機 Port（預設 `8000`）衝突檢查，發生衝突時回報錯誤並退出，不擅自停止其他服務。
+  - 啟動容器前先檢查 Ollama `/api/tags` 連線與模型可用性，並移除 `podman run` 的 `-it` 旗標以避免非互動式環境警告。
+- **實測結果**：於 `powershell.exe`（Windows PowerShell 5.1）實測確認：已運行時略過啟動、Port 8000 佔用時正確阻斷提示、改以 `-Port 18000` 成功啟動並通過 `/api/health` 與 `/api/system/status`（`ok`, `0.4.0-m2`）驗證。
+- **尚未實測項目**：PowerShell 啟動腳本於「Podman Machine 停止狀態」下自動啟動的分支，為避免中斷目前運行環境尚未實測，列為已知限制。
+
+### 5. 使用者實際操作驗收結果（M2 最終驗收）
+- 使用者透過瀏覽器實際操作 Web UI 與本機 `qwen3:8b` 驗證通過：
+  - 基本勝率計算：`12/20 = 60%`。
+  - 多輪上下文追問：`15/20 = 75%`（註：前兩題勝率計算答案已驗證正確，但使用者截圖未顯示其個別工具呼叫紀錄）。
+  - 資料庫交易績效查詢：`2` 筆交易、淨損益 `143`、勝率 `100%`（含 Agent Trace 顯示）。
+  - 本機 `qwen3:8b` 連線與 Windows PowerShell 5.1 啟動腳本修復後之完整啟動流程。
+- **已知問題**：`qwen3:8b` 偶爾會自行將無定義單位的 `net_pnl` 數值加上「美元」或「點數」等單位，將於 M3 進行 Prompt 與工具欄位語意改善。
+
+### 6. 下一階段（M3）工作預告
+- 實作聊天式交易日誌（含後端強制確認護欄）。
+- 實作交易問題診斷工具（多空、時段、平均盈虧、期望值、盈虧比）與主客觀結合分析報告。

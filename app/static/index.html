@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TradeLab AI Agent — 交易研究工作空間</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="workspace">
+    <!-- 左側：功能導覽與對話管理 -->
+    <aside class="sidebar" aria-label="功能導覽與對話管理">
+      <div class="brand">
+        <div class="brand-logo">TL</div>
+        <div>
+          <div class="brand-title">TradeLab</div>
+          <div class="brand-sub">AI 交易研究助理</div>
+        </div>
+      </div>
+
+      <nav class="nav-menu">
+        <button class="nav-item disabled-nav" data-view="coming-soon" data-feature="總覽 Dashboard (M4)">
+          <span>總覽 Dashboard</span>
+          <span class="badge-soon">M4</span>
+        </button>
+        <button class="nav-item active" data-view="chat" id="nav-chat">
+          <span>AI 交易助理</span>
+        </button>
+        <button class="nav-item" data-view="trades" id="nav-trades">
+          <span>交易紀錄</span>
+        </button>
+        <button class="nav-item disabled-nav" data-view="coming-soon" data-feature="交易日誌 (M3)">
+          <span>交易日誌</span>
+          <span class="badge-soon">M3</span>
+        </button>
+        <button class="nav-item disabled-nav" data-view="coming-soon" data-feature="策略研究 (M4)">
+          <span>策略研究</span>
+          <span class="badge-soon">M4</span>
+        </button>
+        <button class="nav-item disabled-nav" data-view="coming-soon" data-feature="回測實驗室 (M5)">
+          <span>回測實驗室</span>
+          <span class="badge-soon">M5</span>
+        </button>
+        <button class="nav-item disabled-nav" data-view="coming-soon" data-feature="市場監控 (M6)">
+          <span>市場監控</span>
+          <span class="badge-soon">M6</span>
+        </button>
+        <button class="nav-item" data-view="settings" id="nav-settings">
+          <span>系統設定</span>
+        </button>
+      </nav>
+
+      <div class="sessions-section">
+        <div class="sessions-header">
+          <span>歷史對話</span>
+          <button id="new-session-btn" class="btn btn-primary btn-xs" type="button">+ 新增</button>
+        </div>
+        <div id="session-list" class="session-list"></div>
+      </div>
+    </aside>
+
+    <!-- 中央：主要工作區 -->
+    <main class="main-area">
+      <!-- 頂部狀態列 -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="view-title">AI 交易助理</h1>
+          <span id="active-session-badge" class="pill pill-muted">載入中...</span>
+        </div>
+        <div class="topbar-right">
+          <span id="model-status-pill" class="pill pill-warn">檢查連線中...</span>
+          <button id="toggle-trace-btn" class="btn btn-ghost btn-sm" type="button">收合 Trace</button>
+        </div>
+      </header>
+
+      <!-- 視圖 1：AI 交易助理 -->
+      <section id="view-chat" class="view active">
+        <div id="chat-messages" class="chat-messages"></div>
+
+        <div id="chat-error-banner" class="error-banner hidden">
+          <span id="chat-error-text"></span>
+          <button id="chat-retry-btn" class="btn btn-xs btn-secondary" type="button">重試</button>
+        </div>
+
+        <div class="chat-composer">
+          <textarea
+            id="chat-input"
+            rows="2"
+            placeholder="輸入交易問題（Enter 傳送，Shift+Enter 換行）..."
+          ></textarea>
+          <div class="composer-actions">
+            <span id="chat-status-hint" class="status-hint">就緒</span>
+            <button id="send-btn" class="btn btn-primary" type="button">傳送</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 視圖 2：交易紀錄管理 -->
+      <section id="view-trades" class="view">
+        <div class="card">
+          <div class="card-header">
+            <h2>CSV 交易資料匯入</h2>
+            <a href="/api/trades/sample" class="btn btn-ghost btn-sm" download="sample_trades.csv">下載合成範例 CSV</a>
+          </div>
+          <p class="help-text">
+            必要欄位：<code>symbol, side, entry_time, exit_time, quantity, entry_price, exit_price, net_pnl</code>（<code>notes</code> 為選填）。系統保留 SHA-256 重複交易檢查，並沿用原始 <code>net_pnl</code> 數值。
+          </p>
+          <div class="import-controls">
+            <input type="file" id="csv-file-input" accept=".csv,text/csv" />
+            <button id="preview-csv-btn" class="btn btn-secondary" type="button">預覽驗證</button>
+            <button id="confirm-import-btn" class="btn btn-primary hidden" type="button">確認匯入資料庫</button>
+          </div>
+          <div id="import-feedback" class="feedback-box hidden"></div>
+          <div id="import-preview-container" class="preview-table-wrap hidden"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>已儲存交易紀錄</h2>
+            <span id="trades-total-badge" class="pill pill-muted">0 筆</span>
+          </div>
+          <div class="filter-bar">
+            <select id="filter-symbol">
+              <option value="">全部商品</option>
+            </select>
+            <select id="filter-side">
+              <option value="">全部方向</option>
+              <option value="LONG">LONG</option>
+              <option value="SHORT">SHORT</option>
+            </select>
+            <input type="date" id="filter-date-from" title="起始出場日期" />
+            <input type="date" id="filter-date-to" title="結束出場日期" />
+            <select id="sort-by">
+              <option value="exit_time">依出場時間</option>
+              <option value="net_pnl">依淨損益</option>
+              <option value="symbol">依商品代碼</option>
+              <option value="quantity">依數量</option>
+            </select>
+            <select id="sort-dir">
+              <option value="desc">降冪</option>
+              <option value="asc">升冪</option>
+            </select>
+            <button id="apply-filters-btn" class="btn btn-secondary btn-sm" type="button">查詢</button>
+            <button id="reset-filters-btn" class="btn btn-ghost btn-sm" type="button">重設</button>
+          </div>
+
+          <div id="trades-table-container" class="table-wrap"></div>
+
+          <div class="pagination-bar">
+            <button id="prev-page-btn" class="btn btn-ghost btn-sm" type="button">上一頁</button>
+            <span id="page-info" class="status-hint">第 1 / 1 頁</span>
+            <button id="next-page-btn" class="btn btn-ghost btn-sm" type="button">下一頁</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 視圖 3：系統設定與狀態 -->
+      <section id="view-settings" class="view">
+        <div class="card">
+          <div class="card-header">
+            <h2>系統運作狀態</h2>
+            <button id="refresh-status-btn" class="btn btn-secondary btn-sm" type="button">重新檢查</button>
+          </div>
+          <div id="system-status-grid" class="status-grid"></div>
+          <div id="system-error-box" class="error-banner hidden"></div>
+          <p class="help-text">
+            安全提醒：TradeLab 定位為本機單人研究工具，僅限於 <code>127.0.0.1</code> 本機存取，請勿直接暴露於公開網路。
+          </p>
+        </div>
+      </section>
+
+      <!-- 視圖 4：尚未開放功能提示 -->
+      <section id="view-coming-soon" class="view">
+        <div class="card empty-state-card">
+          <h2 id="coming-soon-title">功能尚未開放</h2>
+          <p id="coming-soon-desc" class="help-text">此模組將於後續里程碑實作，目前僅預留導覽入口。</p>
+        </div>
+      </section>
+    </main>
+
+    <!-- 右側：Agent Trace 面板 -->
+    <aside id="trace-panel" class="trace-panel" aria-label="Agent 執行追蹤">
+      <div class="trace-header">
+        <h2>Agent Trace</h2>
+        <span id="trace-meta" class="pill pill-muted">尚無執行紀錄</span>
+      </div>
+      <div id="trace-content" class="trace-content">
+        <div class="empty-hint">傳送問題或點選任意 Agent 回覆，即可檢視對應的工具呼叫與執行追蹤。</div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 刪除確認 Modal -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <h3 id="modal-title">確認操作</h3>
+      <p id="modal-message"></p>
+      <div class="modal-actions">
+        <button id="modal-cancel-btn" class="btn btn-ghost" type="button">取消</button>
+        <button id="modal-confirm-btn" class="btn btn-danger" type="button">確認刪除</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 重新命名 Modal -->
+  <div id="rename-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <h3>重新命名對話</h3>
+      <input type="text" id="rename-input" class="modal-input" maxlength="100" />
+      <div class="modal-actions">
+        <button id="rename-cancel-btn" class="btn btn-ghost" type="button">取消</button>
+        <button id="rename-confirm-btn" class="btn btn-primary" type="button">儲存</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

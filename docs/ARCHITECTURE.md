@@ -1,41 +1,51 @@
 # TradeLab AI Agent — 系統架構設計文件
 
-> 版本：v0.4.0-m1（M1 核心重構完成階段）  
+> 版本：v0.4.0-m2（M2 Web UI 與交易紀錄管理階段）  
 > 分支：`feat/final-v1`  
 
 ## 1. 整體架構概觀
 
-TradeLab 採用單體式 Python 架構，於 Podman 容器內運行核心邏輯（未來 M2 起掛載 FastAPI + Uvicorn Web 服務），並透過 HTTP API 連線至宿主機的本機 Ollama Server（`qwen3:8b`）。
+TradeLab 採用單體式 Python 架構，於 Podman 容器內運行 FastAPI + Uvicorn Web 服務（同時保留 CLI 入口），並透過 HTTP API 連線至宿主機的本機 Ollama Server（`qwen3:8b`）。
 
 ```text
 +---------------------------------------------------------------+
 |                Host Machine (Windows 11)                      |
+|  - Browser UI -> http://127.0.0.1:8000                        |
 |  - Ollama Server (qwen3:8b) on 127.0.0.1:11434                |
-|  - Portproxy -> http://172.18.160.1:11435                     |
 |  - Persistent Volume: ./data -> /app/data                     |
 +-------------------------------^-------------------------------+
                                 | HTTP /api/chat
 +-------------------------------+-------------------------------+
 |          Podman Container (python:3.13-slim)                  |
 |                                                               |
+|  [Web & Static Layer: app/web/, app/static/]                  |
+|   - FastAPI + Uvicorn (0.0.0.0:8000 -> 127.0.0.1:8000)        |
+|   - 三欄式深色 UI（純 HTML/CSS/Vanilla JS，無外部 CDN）        |
+|   - Origin Guardrail（拒絕非本機跨來源寫入請求）              |
+|   - Per-Session asyncio.Lock（同 Session 併發保護 409）       |
+|                                                               |
+|  [Service Layer: app/services/trade_service.py]               |
+|   - CSV 預覽驗證（不寫入 DB）、後端重驗匯入、SHA-256 去重     |
+|   - 參數化交易查詢、允許清單排序與分頁                        |
+|                                                               |
 |  [Entrypoints]                                                |
+|   - uvicorn app.web.app:app (Default Container CMD)           |
 |   - app/main.py (CLI Multi-turn Loop)                         |
 |   - tests/run_benchmark.py (v0.3.1 Backward Compatible)       |
-|   - (M2 Planned) app/web/ (FastAPI + Static HTML/JS)          |
 |                                                               |
 |  [Agent Core: app/agent.py]                                   |
 |   - execute_agent(): Structured trace, multi-turn history     |
+|   - trim_history_safely(): Turn-boundary safe truncation      |
 |   - get_agent_config(): Env-driven model/URL/timeout/steps    |
-|   - run_agent(): CLI & Benchmark compatible wrapper           |
 |                                                               |
 |  [Tool Registry: app/tools/]                                  |
 |   - registry.py: ToolSpec, ToolRegistry, ConfirmationGuard    |
 |   - trade_tools.py: calculate_win_rate, get_trade_statistics  |
 |                                                               |
 |  [Persistence: app/database.py]                               |
-|   - Non-destructive Schema Migrations (schema_migrations)     |
+|   - Non-destructive Schema Migrations (001, 002, 003)         |
 |   - Tables: trades, trade_import_keys,                        |
-|             chat_sessions, chat_messages                      |
+|             chat_sessions, chat_messages, schema_migrations   |
 |   - PRAGMA foreign_keys = ON, busy_timeout = 5000             |
 +---------------------------------------------------------------+
 ```
