@@ -7,7 +7,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from app.database import get_connection, initialize_database
+from app.database import initialize_database, open_connection
 
 
 REQUIRED_COLUMNS = [
@@ -125,7 +125,7 @@ def import_csv(csv_path):
     inserted = 0
     skipped = 0
 
-    with get_connection() as connection:
+    with open_connection() as connection:
         connection.execute("""
             CREATE TABLE IF NOT EXISTS trade_import_keys (
                 fingerprint TEXT PRIMARY KEY,

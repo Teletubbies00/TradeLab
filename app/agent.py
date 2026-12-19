@@ -1,213 +1,363 @@
-
 import json
 import os
 import urllib.request
-import urllib.error
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable
 
-from app.tools import calculate_win_rate, get_trade_statistics
-
-
-OLLAMA_URL = os.environ.get(
-    "OLLAMA_BASE_URL",
-    "http://172.18.160.1:11435"
+from app.database import append_message, get_session, get_session_messages
+from app.tools import (
+    ConfirmationRequiredError,
+    ToolRegistry,
+    create_default_registry,
 )
 
-MODEL = "qwen3:8b"
+
+OLLAMA_URL = os.environ.get("OLLAMA_BASE_URL", "http://172.18.160.1:11435")
+MODEL = os.environ.get("TRADELAB_MODEL", "qwen3:8b")
+
+SYSTEM_PROMPT = (
+    "你是 TradeLab AI Agent，使用繁體中文回答。"
+    "請根據使用者的問題選擇適當的工具。"
+    "呼叫任何工具前，必須先確認必要參數是否有明確依據。"
+    "參數完整性檢查優先於工具呼叫。"
+    "交易總筆數不代表獲利筆數。"
+    "若只知道其中一個數值，另一個數值仍然是未知的。"
+    "不得為了滿足工具的必要參數而自行填入數字。"
+    "若缺少必要資訊，直接詢問使用者，不呼叫工具。"
+    "如果使用者明確提供獲利筆數與總交易筆數，"
+    "必須使用 calculate_win_rate 計算勝率。"
+    "如果使用者要求根據自己提供的數字計算勝率，"
+    "但缺少必要數字，應要求使用者補充資訊，"
+    "不得自行猜測，也不要改用資料庫查詢。"
+    "如果使用者詢問已儲存的交易紀錄、交易筆數、"
+    "淨損益、整體勝率或特定商品的交易績效，"
+    "必須使用 get_trade_statistics 查詢資料庫。"
+    "若指定商品或日期，應傳入對應的篩選參數。"
+    "若沒有指定篩選條件，應省略該參數。"
+    "日期以交易出場日期為準。"
+    "勝率為獲利筆數除以全部交易筆數，"
+    "包含損益兩平的交易。"
+    "如果工具回傳 has_data 為 false，"
+    "應明確告知使用者沒有符合條件的交易紀錄，"
+    "不得捏造績效或宣稱勝率為 0%。"
+    "如果工具回傳錯誤，應說明錯誤原因。"
+    "所有交易統計與計算結果必須依據工具回傳值。"
+    "不得捏造交易資料或計算結果。"
+)
 
 
-TOOL_DEFINITIONS = [
-    {
-        "type": "function",
-        "function": {
-            "name": "calculate_win_rate",
-            "description": (
-                "根據使用者明確提供的獲利筆數與總交易筆數計算勝率。"
-                "只有兩個數值皆已明確提供時才能呼叫。"
-                "不得猜測、推論或自行補齊缺少的數值。"
-                "缺少任何必要數值時，不得呼叫此工具，"
-                "必須先詢問使用者。"
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "wins": {
-                        "type": "integer",
-                        "description": "獲利交易筆數"
-                    },
-                    "total": {
-                        "type": "integer",
-                        "description": "總交易筆數"
-                    }
-                },
-                "required": ["wins", "total"]
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "get_trade_statistics",
-            "description": (
-                "查詢使用者已儲存在交易資料庫中的交易紀錄，"
-                "取得交易筆數、獲利筆數、虧損筆數、"
-                "損益兩平筆數、總淨損益及勝率。"
-                "可依商品代碼與出場日期篩選。"
-                "若未指定篩選條件，則查詢所有交易紀錄。"
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "symbol": {
-                        "type": "string",
-                        "description": (
-                            "選填，交易商品代碼，例如 MNQ、MGC、ES。"
-                            "未指定時省略此參數。"
-                        )
-                    },
-                    "date": {
-                        "type": "string",
-                        "description": (
-                            "選填，交易出場日期，格式 YYYY-MM-DD。"
-                            "未指定時省略此參數。"
-                        )
-                    }
-                },
-                "required": []
-            }
-        }
-    }
-]
+@dataclass
+class AgentConfig:
+    ollama_url: str
+    model: str
+    timeout_seconds: int
+    max_steps: int
+    history_limit: int
 
 
-def call_ollama(messages):
-    payload = {
-        "model": MODEL,
-        "messages": messages,
-        "tools": TOOL_DEFINITIONS,
-        "stream": False,
-        "think": False
-    }
-
-    request = urllib.request.Request(
-        url=f"{OLLAMA_URL}/api/chat",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST"
+def get_agent_config() -> AgentConfig:
+    """Load Agent runtime configuration from environment variables."""
+    return AgentConfig(
+        ollama_url=os.environ.get("OLLAMA_BASE_URL", OLLAMA_URL).rstrip("/"),
+        model=os.environ.get("TRADELAB_MODEL", MODEL),
+        timeout_seconds=int(os.environ.get("TRADELAB_OLLAMA_TIMEOUT", "120")),
+        max_steps=int(os.environ.get("TRADELAB_MAX_AGENT_STEPS", "5")),
+        history_limit=int(os.environ.get("TRADELAB_HISTORY_LIMIT", "20")),
     )
 
-    with urllib.request.urlopen(request, timeout=120) as response:
+
+@dataclass
+class ToolCallTrace:
+    name: str
+    arguments: dict[str, Any]
+    observation: Any
+    error: str | None = None
+
+
+@dataclass
+class AgentStepTrace:
+    step: int
+    tool_calls: list[ToolCallTrace] = field(default_factory=list)
+    assistant_content: str = ""
+
+
+@dataclass
+class AgentRunResult:
+    answer: str
+    steps: list[AgentStepTrace]
+    tool_calls: list[str]
+    llm_calls: int
+    messages: list[dict[str, Any]]
+    new_messages: list[dict[str, Any]]
+    session_id: str | None = None
+
+    def to_trace_dicts(self) -> list[dict[str, Any]]:
+        return [asdict(step) for step in self.steps]
+
+
+def call_ollama(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None = None,
+    config: AgentConfig | None = None,
+) -> dict[str, Any]:
+    """Send a chat completion request to the local Ollama API."""
+    cfg = config or get_agent_config()
+    payload: dict[str, Any] = {
+        "model": cfg.model,
+        "messages": messages,
+        "stream": False,
+        "think": False,
+    }
+    if tools:
+        payload["tools"] = tools
+
+    request = urllib.request.Request(
+        url=f"{cfg.ollama_url}/api/chat",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    with urllib.request.urlopen(request, timeout=cfg.timeout_seconds) as response:
         return json.load(response)
 
 
-def execute_tool(name, arguments):
-    if name == "calculate_win_rate":
-        return calculate_win_rate(
-            wins=arguments["wins"],
-            total=arguments["total"]
+def _to_ollama_history(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    history: list[dict[str, Any]] = []
+    for item in records:
+        role = item.get("role")
+        if role == "system":
+            continue
+        msg: dict[str, Any] = {
+            "role": role,
+            "content": item.get("content", ""),
+        }
+        if item.get("tool_calls"):
+            msg["tool_calls"] = item["tool_calls"]
+        if item.get("tool_name"):
+            msg["tool_name"] = item["tool_name"]
+        history.append(msg)
+    return history
+
+
+def trim_history_safely(
+    history: list[dict[str, Any]],
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Trim history to at most `limit` messages without leaving orphaned tool turns."""
+    if limit <= 0:
+        return []
+    if len(history) <= limit:
+        start_idx = 0
+    else:
+        start_idx = len(history) - limit
+
+    # Advance to the first 'user' message so we never start with an orphaned
+    # 'tool' observation or an 'assistant' tool_call without its user turn.
+    while start_idx < len(history) and history[start_idx].get("role") != "user":
+        start_idx += 1
+    return history[start_idx:]
+
+
+def _persist_turn_messages(
+    session_id: str,
+    new_messages: list[dict[str, Any]],
+    trace_dicts: list[dict[str, Any]],
+    db_path: str | Path | None = None,
+) -> None:
+    if not get_session(session_id, db_path=db_path):
+        raise ValueError(f"找不到對話 Session：{session_id}")
+
+    last_idx = len(new_messages) - 1
+    for idx, msg in enumerate(new_messages):
+        append_message(
+            session_id=session_id,
+            role=msg["role"],
+            content=msg.get("content", ""),
+            tool_calls=msg.get("tool_calls"),
+            tool_name=msg.get("tool_name"),
+            trace=trace_dicts if idx == last_idx and msg["role"] == "assistant" else None,
+            db_path=db_path,
         )
 
-    if name == "get_trade_statistics":
-        return get_trade_statistics(**arguments)
 
-    raise ValueError(f"未知工具：{name}")
+def execute_agent(
+    user_input: str,
+    *,
+    history: list[dict[str, Any]] | None = None,
+    session_id: str | None = None,
+    db_path: str | Path | None = None,
+    registry: ToolRegistry | None = None,
+    chat_fn: Callable[..., dict[str, Any]] | None = None,
+    max_steps: int | None = None,
+    history_limit: int | None = None,
+    confirmed_tools: set[str] | None = None,
+) -> AgentRunResult:
+    """Execute one user turn with multi-turn history and structured tracing."""
+    if not isinstance(user_input, str) or not user_input.strip():
+        raise ValueError("使用者輸入不能為空")
 
+    cfg = get_agent_config()
+    active_registry = registry or create_default_registry()
+    active_max_steps = max_steps if max_steps is not None else cfg.max_steps
+    active_history_limit = (
+        history_limit if history_limit is not None else cfg.history_limit
+    )
 
-def run_agent(user_input):
-    messages = [
-        {
-            "role": "system",
-            "content": (
-                "你是 TradeLab AI Agent，使用繁體中文回答。"
+    if active_max_steps <= 0:
+        raise ValueError("max_steps 必須大於 0")
 
-                "請根據使用者的問題選擇適當的工具。"
+    loaded_history: list[dict[str, Any]] = []
+    if history is not None:
+        loaded_history = _to_ollama_history(history)
+    elif session_id is not None:
+        # Load a wider window so turn-boundary trimming does not orphan tool messages.
+        fetch_limit = active_history_limit * 4 if active_history_limit > 0 else None
+        db_records = get_session_messages(
+            session_id=session_id,
+            limit=fetch_limit,
+            db_path=db_path,
+        )
+        loaded_history = _to_ollama_history(db_records)
 
-                "呼叫任何工具前，必須先確認必要參數是否有明確依據。"
-                "參數完整性檢查優先於工具呼叫。"
-                "交易總筆數不代表獲利筆數。"
-                "若只知道其中一個數值，另一個數值仍然是未知的。"
-                "不得為了滿足工具的必要參數而自行填入數字。"
-                "若缺少必要資訊，直接詢問使用者，不呼叫工具。"
+    if active_history_limit > 0:
+        loaded_history = trim_history_safely(loaded_history, active_history_limit)
 
-                "如果使用者明確提供獲利筆數與總交易筆數，"
-                "必須使用 calculate_win_rate 計算勝率。"
+    user_message: dict[str, Any] = {
+        "role": "user",
+        "content": user_input,
+    }
 
-                "如果使用者要求根據自己提供的數字計算勝率，"
-                "但缺少必要數字，應要求使用者補充資訊，"
-                "不得自行猜測，也不要改用資料庫查詢。"
-
-                "如果使用者詢問已儲存的交易紀錄、交易筆數、"
-                "淨損益、整體勝率或特定商品的交易績效，"
-                "必須使用 get_trade_statistics 查詢資料庫。"
-
-                "若指定商品或日期，應傳入對應的篩選參數。"
-                "若沒有指定篩選條件，應省略該參數。"
-
-                "日期以交易出場日期為準。"
-                "勝率為獲利筆數除以全部交易筆數，"
-                "包含損益兩平的交易。"
-
-                "如果工具回傳 has_data 為 false，"
-                "應明確告知使用者沒有符合條件的交易紀錄，"
-                "不得捏造績效或宣稱勝率為 0%。"
-
-                "如果工具回傳錯誤，應說明錯誤原因。"
-
-                "所有交易統計與計算結果必須依據工具回傳值。"
-                "不得捏造交易資料或計算結果。"
-            )
-        },
-        {
-            "role": "user",
-            "content": user_input
-        }
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        *loaded_history,
+        user_message,
     ]
+    new_messages: list[dict[str, Any]] = [user_message]
+    tool_schemas = active_registry.get_ollama_tools()
 
-    for step in range(5):
-        print(f"\n[Agent Step {step + 1}] 呼叫 Qwen3")
+    steps_trace: list[AgentStepTrace] = []
+    all_tool_names: list[str] = []
+    confirmed_set = confirmed_tools or set()
 
-        result = call_ollama(messages)
+    for step_index in range(1, active_max_steps + 1):
+        if chat_fn is not None:
+            result = chat_fn(messages, tool_schemas)
+        else:
+            result = call_ollama(messages, tools=tool_schemas, config=cfg)
+
         message = result["message"]
-
         messages.append(message)
+        new_messages.append(message)
 
-        tool_calls = message.get("tool_calls", [])
+        raw_tool_calls = message.get("tool_calls") or []
+        step_trace = AgentStepTrace(
+            step=step_index,
+            assistant_content=message.get("content", "") or "",
+        )
 
-        if not tool_calls:
-            answer = message.get("content", "")
-            print(f"\n[Final Answer]\n{answer}")
-            return answer
+        if not raw_tool_calls:
+            steps_trace.append(step_trace)
+            answer = message.get("content", "") or ""
+            run_result = AgentRunResult(
+                answer=answer,
+                steps=steps_trace,
+                tool_calls=all_tool_names,
+                llm_calls=len(steps_trace),
+                messages=messages,
+                new_messages=new_messages,
+                session_id=session_id,
+            )
+            if session_id is not None:
+                _persist_turn_messages(
+                    session_id=session_id,
+                    new_messages=new_messages,
+                    trace_dicts=run_result.to_trace_dicts(),
+                    db_path=db_path,
+                )
+            return run_result
 
-        for tool_call in tool_calls:
+        for tool_call in raw_tool_calls:
             function = tool_call["function"]
             name = function["name"]
-            arguments = function.get("arguments", {})
+            raw_arguments = function.get("arguments", {})
 
-            if isinstance(arguments, str):
-                arguments = json.loads(arguments)
-
-            print(f"[Tool Call] {name}")
-            print(f"[Arguments] {arguments}")
+            error_text: str | None = None
+            parsed_arguments: dict[str, Any] = {}
 
             try:
-                observation = execute_tool(name, arguments)
-            except (ValueError, TypeError, KeyError) as error:
+                if isinstance(raw_arguments, str):
+                    parsed_arguments = json.loads(raw_arguments)
+                elif isinstance(raw_arguments, dict):
+                    parsed_arguments = raw_arguments
+                else:
+                    raise TypeError("工具參數必須為 JSON 物件")
+
+                observation = active_registry.execute(
+                    name,
+                    parsed_arguments,
+                    confirmed=name in confirmed_set,
+                )
+            except (
+                ValueError,
+                TypeError,
+                KeyError,
+                ConfirmationRequiredError,
+                json.JSONDecodeError,
+            ) as error:
+                error_text = f"{type(error).__name__}: {error}"
                 observation = {
                     "error": str(error),
-                    "error_type": type(error).__name__
+                    "error_type": type(error).__name__,
                 }
 
-            print(f"[Observation] {observation}")
+            all_tool_names.append(name)
+            step_trace.tool_calls.append(
+                ToolCallTrace(
+                    name=name,
+                    arguments=parsed_arguments,
+                    observation=observation,
+                    error=error_text,
+                )
+            )
 
-            messages.append({
+            tool_message: dict[str, Any] = {
                 "role": "tool",
                 "tool_name": name,
-                "content": json.dumps(
-                    observation,
-                    ensure_ascii=False
-                )
-            })
+                "content": json.dumps(observation, ensure_ascii=False),
+            }
+            messages.append(tool_message)
+            new_messages.append(tool_message)
+
+        steps_trace.append(step_trace)
 
     raise RuntimeError("Agent 超過最大執行步數")
+
+
+def print_agent_trace(result: AgentRunResult) -> None:
+    """Print structured execution trace to stdout for CLI and benchmark compatibility."""
+    for step in result.steps:
+        print(f"\n[Agent Step {step.step}] 呼叫 Qwen3")
+        for call in step.tool_calls:
+            print(f"[Tool Call] {call.name}")
+            print(f"[Arguments] {call.arguments}")
+            print(f"[Observation] {call.observation}")
+    print(f"\n[Final Answer]\n{result.answer}")
+
+
+def run_agent(
+    user_input: str,
+    *,
+    history: list[dict[str, Any]] | None = None,
+    verbose: bool = True,
+    **kwargs: Any,
+) -> str:
+    """Run one Agent turn and return the final answer string (CLI/benchmark compatible)."""
+    result = execute_agent(user_input, history=history, **kwargs)
+    if verbose:
+        print_agent_trace(result)
+    return result.answer
 
 
 if __name__ == "__main__":
