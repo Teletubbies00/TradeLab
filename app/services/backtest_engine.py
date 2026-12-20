@@ -123,6 +123,8 @@ def run_fvg_backtest(
     pending_order: dict[str, Any] | None = None
     open_pos: dict[str, Any] | None = None
     ambiguous_count = 0
+    expired_order_count = 0
+    skipped_zero_risk_count = 0
 
     for i, bar in enumerate(bars):
         ts = str(bar["timestamp"])
@@ -212,6 +214,7 @@ def run_fvg_backtest(
         # 2. Check pending order fill if flat (max_open_positions == 1)
         if open_pos is None and pending_order is not None:
             if i > pending_order["expires_at_index"]:
+                expired_order_count += 1
                 pending_order = None
             else:
                 o_dir = pending_order["direction"]
@@ -299,6 +302,8 @@ def run_fvg_backtest(
                                 "stop_loss": sl,
                                 "take_profit": tp,
                             }
+                    else:
+                        skipped_zero_risk_count += 1
                     pending_order = None
 
         # 3. After bar i closes, register new FVG signal for bar i + 1 onward
@@ -432,6 +437,7 @@ def run_fvg_backtest(
     limitations = [
         "OHLCV 無法得知單根 K 線內的精確價格路徑；同根 K 線同時觸及停損與停利或進場 K 線觸及停損時，一律採保守停損優先規則。",
         f"本次回測共發生 {ambiguous_count} 筆 K 線內路徑歧義事件（same_bar_ambiguous_sl）。",
+        f"未成交統計：掛單過期 {expired_order_count} 筆、零/負風險（如遠端進場且停損緩衝為 0）跳過 {skipped_zero_risk_count} 筆。",
         f"損益單位：{pnl_unit_label}。",
         "預設參數僅為可執行研究範例，不代表已驗證有效的獲利策略；回測結果與真實交易紀錄完全隔離。",
     ]
@@ -444,6 +450,8 @@ def run_fvg_backtest(
         "equity_curve": equity_curve,
         "drawdown_curve": drawdown_curve,
         "ambiguous_bar_count": ambiguous_count,
+        "expired_order_count": expired_order_count,
+        "skipped_zero_risk_count": skipped_zero_risk_count,
         "pnl_unit": pnl_unit_label,
         "total_bars": len(bars),
         "total_fvg_detected": len(all_fvgs),

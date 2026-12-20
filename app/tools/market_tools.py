@@ -59,6 +59,9 @@ def run_fvg_research(
 
     ov = res["overall"]
     ds = res["dataset"]
+    def _fmt_rate(val: float | None) -> str:
+        return f"{val}%" if val is not None else "未定義（有效觀察樣本數為 0）"
+
     md = "\n".join(
         [
             f"### FVG 型態統計研究摘要（{ds['symbol']} {ds['timeframe']}）",
@@ -67,9 +70,9 @@ def run_fvg_research(
             "|---|---:|---|",
             f"| K 線總數 / 時間範圍 | {res['total_bars']} | {ds['start_time']} ~ {ds['end_time']} |",
             f"| FVG 總數 | {res['total_fvg']} | 多頭 {res['direction_distribution']['LONG']} / 空頭 {res['direction_distribution']['SHORT']} |",
-            f"| 首次觸及率 | {ov['first_touch_rate']}% | 觀察期 {lookahead_bars} 根內 |",
-            f"| 50% 回補率 | {ov['fill_50_rate']}% | 觀察期 {lookahead_bars} 根內 |",
-            f"| 完全回補率 | {ov['full_fill_rate'] if ov['full_fill_rate'] is not None else '未定義'}% | 已排除 {ov['censored_count']} 筆截尾樣本 (分母={ov['completed_observation_count']}) |",
+            f"| 首次觸及率 | {_fmt_rate(ov['first_touch_rate'])} | 觀察期 {lookahead_bars} 根內（分母={ov['completed_observation_count']}，排除 {ov['censored_count']} 筆截尾） |",
+            f"| 50% 回補率 | {_fmt_rate(ov['fill_50_rate'])} | 觀察期 {lookahead_bars} 根內（分母={ov['completed_observation_count']}，排除 {ov['censored_count']} 筆截尾） |",
+            f"| 完全回補率 | {_fmt_rate(ov['full_fill_rate'])} | 觀察期 {lookahead_bars} 根內（分母={ov['completed_observation_count']}，排除 {ov['censored_count']} 筆截尾） |",
             f"| 平均完全回補 K 線數 | {ov['avg_bars_to_full_fill'] if ov['avg_bars_to_full_fill'] is not None else '無'} | 僅計已完成回補者 |",
             "",
             f"- **參考價 MFE / MAE**：{res['mfe_mae_reference']}",
