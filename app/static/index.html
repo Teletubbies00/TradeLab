@@ -34,9 +34,8 @@
         <button class="nav-item" data-view="strategies" id="nav-strategies">
           <span>策略研究</span>
         </button>
-        <button class="nav-item disabled-nav" data-view="coming-soon" data-feature="回測實驗室 (M5)">
+        <button class="nav-item" data-view="backtest" id="nav-backtest">
           <span>回測實驗室</span>
-          <span class="badge-soon">M5</span>
         </button>
         <button class="nav-item disabled-nav" data-view="coming-soon" data-feature="市場監控 (M6)">
           <span>市場監控</span>
@@ -277,6 +276,147 @@
             <button id="s-reset-filters-btn" class="btn btn-ghost btn-sm" type="button">重設</button>
           </div>
           <div id="strategies-list-container" class="journals-list"></div>
+        </div>
+      </section>
+
+      <!-- 視圖 2.7：回測實驗室（M5：行情管理、FVG 型態研究、策略回測） -->
+      <section id="view-backtest" class="view">
+        <div class="subtabs">
+          <button type="button" class="btn btn-secondary btn-sm subtab-btn active" data-tab="ohlcv">行情資料管理</button>
+          <button type="button" class="btn btn-ghost btn-sm subtab-btn" data-tab="fvg-research">FVG 型態研究與 K 線圖</button>
+          <button type="button" class="btn btn-ghost btn-sm subtab-btn" data-tab="fvg-backtest">策略回測</button>
+        </div>
+
+        <!-- Tab 1: OHLCV 行情管理 -->
+        <div id="bt-tab-ohlcv" class="bt-tab active">
+          <div class="card">
+            <div class="card-header">
+              <h2>OHLCV 歷史行情匯入</h2>
+              <a href="/api/ohlcv/sample" class="btn btn-ghost btn-sm" download="synthetic_mnq_15m_ohlcv.csv">下載合成範例 OHLCV CSV</a>
+            </div>
+            <p class="help-text">
+              標準欄位：<code>timestamp, open, high, low, close, volume</code>（時間未提供時區時保留原始語義，系統不補造缺失行情）。範例檔為明確標示之合成資料，非真實市場行情。
+            </p>
+            <div class="form-grid">
+              <label>商品代碼 <input type="text" id="ohlcv-symbol" placeholder="如 MNQ" value="MNQ" /></label>
+              <label>時間週期
+                <select id="ohlcv-timeframe">
+                  <option value="1m">1m</option>
+                  <option value="5m">5m</option>
+                  <option value="15m" selected>15m</option>
+                  <option value="30m">30m</option>
+                  <option value="1h">1h</option>
+                  <option value="4h">4h</option>
+                  <option value="1d">1d</option>
+                </select>
+              </label>
+              <label>資料集名稱 <input type="text" id="ohlcv-name" placeholder="選填，例如 MNQ_15m_synth" /></label>
+              <label>備註 <input type="text" id="ohlcv-notes" placeholder="例如 synthetic test data" /></label>
+            </div>
+            <div class="import-controls">
+              <input type="file" id="ohlcv-file-input" accept=".csv,text/csv" />
+              <button type="button" id="ohlcv-preview-btn" class="btn btn-secondary btn-sm">預覽驗證</button>
+              <button type="button" id="ohlcv-import-btn" class="btn btn-primary btn-sm">匯入資料集</button>
+            </div>
+            <div id="ohlcv-feedback" class="feedback-box hidden"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>已匯入行情資料集</h2>
+              <span id="ohlcv-ds-count" class="pill pill-muted">0 個</span>
+            </div>
+            <div id="ohlcv-datasets-container" class="journals-list"></div>
+          </div>
+        </div>
+
+        <!-- Tab 2: FVG 型態研究 & K 線圖 -->
+        <div id="bt-tab-fvg-research" class="bt-tab">
+          <div class="card">
+            <div class="card-header">
+              <h2>FVG 型態統計研究與 K 線圖檢視</h2>
+            </div>
+            <div class="filter-bar">
+              <select id="fvg-res-dataset"></select>
+              <select id="fvg-res-direction">
+                <option value="ALL">雙向 (ALL)</option>
+                <option value="LONG">多頭 (Bullish)</option>
+                <option value="SHORT">空頭 (Bearish)</option>
+              </select>
+              <input type="number" id="fvg-res-min-size" value="0" min="0" step="0.25" class="input-sm" title="最小 FVG 大小" placeholder="最小大小" />
+              <input type="number" id="fvg-res-lookahead" value="20" min="1" max="500" class="input-sm" title="觀察期限 K 線數" placeholder="觀察期限" />
+              <input type="text" id="fvg-res-start" placeholder="起始時間 (選填)" class="input-sm" />
+              <input type="text" id="fvg-res-end" placeholder="結束時間 (選填)" class="input-sm" />
+              <button type="button" id="fvg-res-run-btn" class="btn btn-primary btn-sm">執行型態研究</button>
+            </div>
+            <div id="fvg-res-summary" class="perf-summary-grid"></div>
+            <div id="fvg-res-notes" class="help-text"></div>
+            <div id="fvg-kline-chart" class="chart-box"></div>
+          </div>
+        </div>
+
+        <!-- Tab 3: 策略回測 -->
+        <div id="bt-tab-fvg-backtest" class="bt-tab">
+          <div class="card">
+            <div class="card-header">
+              <h2>FVG 回踩策略回測設定</h2>
+            </div>
+            <p class="help-text">預設參數僅供研究測試，不代表已驗證有效策略；回測結果完全獨立於真實交易紀錄。</p>
+            <div class="form-grid">
+              <label>行情資料集 <select id="bt-dataset"></select></label>
+              <label>方向
+                <select id="bt-direction">
+                  <option value="ALL">雙向 (ALL)</option>
+                  <option value="LONG">僅做多 (LONG)</option>
+                  <option value="SHORT">僅做空 (SHORT)</option>
+                </select>
+              </label>
+              <label>進場模式
+                <select id="bt-entry-mode">
+                  <option value="limit_pullback">限價回踩成交</option>
+                  <option value="next_bar_open">訊號後下一根開盤成交</option>
+                </select>
+              </label>
+              <label>回踩位置
+                <select id="bt-entry-level">
+                  <option value="mid_50">50% 中點</option>
+                  <option value="near">區間近端</option>
+                  <option value="far">區間遠端</option>
+                </select>
+              </label>
+              <label>停利 R 倍數 <input type="number" id="bt-rr" value="2.0" step="0.5" min="0.5" /></label>
+              <label>掛單效期 (根) <input type="number" id="bt-expiry" value="10" min="1" /></label>
+              <label>最大持有 K 線 <input type="number" id="bt-max-hold" value="30" min="1" /></label>
+              <label>停損緩衝 Tick <input type="number" id="bt-sl-buf" value="0" min="0" /></label>
+              <label>Tick Size (選填) <input type="number" id="bt-tick-size" step="0.01" placeholder="如 0.25" /></label>
+              <label>Tick Value (選填) <input type="number" id="bt-tick-value" step="0.01" placeholder="如 0.5" /></label>
+              <label>單邊手續費 <input type="number" id="bt-fee" value="0" step="0.1" min="0" /></label>
+              <label>滑價 (Tick) <input type="number" id="bt-slippage" value="0" step="0.5" min="0" /></label>
+              <label>關聯策略研究 ID (選填) <input type="number" id="bt-strategy-id" min="1" placeholder="如 1" /></label>
+            </div>
+            <button type="button" id="bt-run-btn" class="btn btn-primary">執行回測</button>
+          </div>
+
+          <div id="bt-result-card" class="card hidden">
+            <div class="card-header">
+              <h2 id="bt-result-title">回測結果</h2>
+              <a id="bt-export-csv-link" class="btn btn-secondary btn-sm" href="#" download>匯出交易明細 CSV</a>
+            </div>
+            <div id="bt-kpis" class="perf-summary-grid"></div>
+            <div id="bt-limitations" class="help-text"></div>
+            <div class="dash-charts-grid">
+              <div id="bt-equity-chart" class="chart-box"></div>
+              <div id="bt-drawdown-chart" class="chart-box"></div>
+            </div>
+            <div id="bt-trades-table" class="table-wrap"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>歷史回測紀錄</h2>
+            </div>
+            <div id="bt-history-list" class="journals-list"></div>
+          </div>
         </div>
       </section>
 

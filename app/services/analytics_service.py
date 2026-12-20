@@ -153,19 +153,21 @@ def _fetch_filtered_trades(
         params.append(_normalize_date(date_to))
 
     where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
-    initialize_database(db_path=db_path, quiet=True)
-    with open_connection(db_path=db_path) as connection:
-        rows = connection.execute(
-            f"""
-            SELECT id, symbol, side, entry_time, exit_time,
-                   quantity, entry_price, exit_price, net_pnl, notes
-            FROM trades
-            {where_clause}
-            ORDER BY exit_time ASC, id ASC
-            """,
-            params,
-        ).fetchall()
-    return [dict(r) for r in rows]
+    try:
+        with open_connection(db_path=db_path, readonly=True) as connection:
+            rows = connection.execute(
+                f"""
+                SELECT id, symbol, side, entry_time, exit_time,
+                       quantity, entry_price, exit_price, net_pnl, notes
+                FROM trades
+                {where_clause}
+                ORDER BY exit_time ASC, id ASC
+                """,
+                params,
+            ).fetchall()
+        return [dict(r) for r in rows]
+    except Exception:
+        return []
 
 
 def get_performance_analysis(
@@ -282,20 +284,23 @@ def analyze_journal_behavior(
     )
     trades_by_id = {int(t["id"]): t for t in all_trades}
 
-    initialize_database(db_path=db_path, quiet=True)
-    with open_connection(db_path=db_path) as connection:
-        j_rows = connection.execute(
-            f"SELECT * FROM trade_journals {j_where} ORDER BY journal_date DESC, id DESC",
-            j_params,
-        ).fetchall()
+    try:
+        with open_connection(db_path=db_path, readonly=True) as connection:
+            j_rows = connection.execute(
+                f"SELECT * FROM trade_journals {j_where} ORDER BY journal_date DESC, id DESC",
+                j_params,
+            ).fetchall()
 
-        link_rows = connection.execute(
-            """
-            SELECT l.journal_id, l.trade_id
-            FROM journal_trade_links l
-            JOIN trades t ON t.id = l.trade_id
-            """
-        ).fetchall()
+            link_rows = connection.execute(
+                """
+                SELECT l.journal_id, l.trade_id
+                FROM journal_trade_links l
+                JOIN trades t ON t.id = l.trade_id
+                """
+            ).fetchall()
+    except Exception:
+        j_rows = []
+        link_rows = []
 
     links_by_journal: dict[int, list[int]] = {}
     for lr in link_rows:

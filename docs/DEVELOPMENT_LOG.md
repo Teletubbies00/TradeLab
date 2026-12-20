@@ -201,3 +201,28 @@
 - **真實瀏覽器整合測試（`http://127.0.0.1:18082`，合成 DB `m4_integration_test.db`）**：
   - 驗證 CSV 匯入 8 筆、自然語言建立 FVG 假設草稿（未確認前策略頁 `0 筆`）、確認儲存後顯示 `1 筆`、查詢不存在的「RSI 背離」誠實回報無資料、Dashboard KPI 與 5 張本地 SVG 圖表渲染正確，以及容器重啟後 `trades: 8, strategies: 1` 完整持久化。
   - 針對首次瀏覽器實測發現的「查詢 FVG 研究想法時模型誤加 `note_type='idea'` 過濾導致漏查 `hypothesis`」問題，已於 `strategy_tools.py` 精簡查詢工具參數並於重建後的 `tradelab:v0.4.0-m4` 實測真實 `qwen3:8b` 驗證通過（正確以 `{'keyword': 'FVG'}` 查得該筆待驗證研究假設）。
+
+
+---
+
+## 2026-12-20 — Milestone 5（M5）：歷史行情管理、FVG 型態研究與策略回測（v0.4.0-m5）
+
+### 1. M4 Checkpoint 保存
+- 建立 M4 Checkpoint Commit `22b93e2`（`M4：完成策略知識庫與交易研究 Dashboard（v0.4.0-m4）`）與本機 Tag `v0.4.0-m4`。
+
+### 2. M5 完成項目
+- **資料庫 Migration 7（`app/database.py`）**：新增 `ohlcv_datasets`、`ohlcv_bars`、`backtest_runs`、`backtest_trades`（與真實 `trades` 表完全隔離）。
+- **四大獨立核心模組**：
+  - `app/services/ohlcv_service.py`：支援 `1m`~`1d` CSV 預覽、驗證、批次匯入、重複時間戳防護與時間缺口提示。
+  - `app/services/pattern_detector.py`：`BasePatternDetector` 抽象介面與 `FVGPatternDetector`（嚴格 3 根已收盤 K 線定義、禁止前視偏差、截尾樣本與參考 MFE/MAE）。
+  - `app/services/fvg_research_service.py`：獨立統計研究引擎（總數、多空/大小分布、觸及率、50%/完全回補率、截尾排除）。
+  - `app/services/backtest_engine.py`：可設定規則回測引擎（限價回踩 `near`/`mid_50`/`far` 與下一根開盤進場、掛單效期、外緣停損 + 緩衝 Tick、R 倍數停利、跳空、同根 K 線停損停利保守規則與歧義計數、Tick 對齊、成本滑價、缺失規格不換算貨幣損益、CSV 匯出與策略關聯）。
+- **Agent Tools（`app/tools/market_tools.py`）與 Web UI（`app/static/`）**：新增 `list_ohlcv_datasets`、`run_fvg_research`、`run_fvg_backtest`、`query_backtest_runs`；開放「回測實驗室」三頁籤（含本地 SVG K 線圖 + FVG 區間標記）。
+
+### 3. M5 測試與驗證結果
+- **自動化單元與手算 Ground Truth 測試**：本機 **35/35 通過**（`2.993s`），Podman `tradelab:v0.4.0-m5` 容器內 **35/35 通過**（`1.095s`）。
+- **12 題真實 Qwen3 8B Benchmark（`tests/results/v0.4.0-m5-r3.json`）**：
+  - 修補唯讀資料庫查詢後已無 `OperationalError`，但觀察到工具總數擴增至 16 個導致 `qwen3:8b` 工具選擇準確率退步（T01~T03 僅傳部分或缺失參數提示、T04 填入 `wins=20`、T08/T09 誤選 `get_strategy_note_detail`、T05~T07 與 T10~T11 取得正確數據），已誠實記錄並列入 `M7_INTEGRATION_CHECKLIST.md`。
+- **真實瀏覽器整合測試（`http://127.0.0.1:18083`，合成 DB `m5_integration_test.db`）**：
+  - Web UI 全數通過：匯入 24 根 MNQ 15m 合成資料、FVG 研究（9 筆 FVG、2 筆截尾、SVG K 線圖）、FVG 回測（6 筆交易、勝率 33.33%、淨損益 37、Expectancy 6.17、PF 2.61、歧義 4 筆）、重啟容器後 `datasets: 1, bars: 24, backtest_runs: 1` 完整持久化。
+  - 聊天實測：`ES 15m` 缺資料誠實回報通過；無指定商品回測正確呼叫 `run_fvg_backtest` 但模型猜測 `TWNK`；FVG 研究提問觸發 `run_fvg_research` 後重複呼叫 `query_backtest_runs` 觸發 5 步上限。

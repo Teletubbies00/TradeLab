@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Image = "tradelab:v0.4.0-m4",
+    [string]$Image = "tradelab:v0.4.0-m5",
     [string]$ContainerName = "tradelab-web",
     [string]$OllamaUrl = $(if ($env:OLLAMA_BASE_URL) { $env:OLLAMA_BASE_URL } else { "http://172.18.160.1:11435" }),
     [string]$Model = $(if ($env:TRADELAB_MODEL) { $env:TRADELAB_MODEL } else { "qwen3:8b" }),

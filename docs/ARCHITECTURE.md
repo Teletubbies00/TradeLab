@@ -1,6 +1,6 @@
 # TradeLab AI Agent — 系統架構設計文件
 
-> 版本：v0.4.0-m4（M4 策略知識庫與交易研究 Dashboard 階段）  
+> 版本：v0.4.0-m5（M5 OHLCV 行情、FVG 型態研究與策略回測階段）  
 > 分支：`feat/final-v1`  
 
 ## 1. 整體架構概觀

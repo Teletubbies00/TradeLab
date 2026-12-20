@@ -258,6 +258,7 @@
         trades: "交易紀錄",
         journals: "交易日誌",
         strategies: "策略研究",
+        backtest: "回測實驗室",
         settings: "系統設定",
       };
       viewTitleEl.textContent = titles[viewName] || "TradeLab";
@@ -265,6 +266,7 @@
       if (viewName === "trades") loadTrades();
       if (viewName === "journals") loadJournals();
       if (viewName === "strategies") loadStrategies();
+      if (viewName === "backtest") loadBacktestLab();
       if (viewName === "settings") refreshSystemStatus();
     }
   }
@@ -1904,6 +1906,349 @@
     sFilterTag.value = "";
     loadStrategies();
   });
+
+  // ---- M5：回測實驗室（OHLCV 行情管理、FVG 型態研究 K 線圖、策略回測） ----
+  const subtabBtns = document.querySelectorAll(".subtab-btn");
+  const btTabs = document.querySelectorAll(".bt-tab");
+  subtabBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      subtabBtns.forEach((b) => {
+        b.classList.remove("active", "btn-secondary");
+        b.classList.add("btn-ghost");
+      });
+      btn.classList.add("active", "btn-secondary");
+      btn.classList.remove("btn-ghost");
+      btTabs.forEach((t) => t.classList.remove("active"));
+      document.getElementById(`bt-tab-${btn.dataset.tab}`).classList.add("active");
+    });
+  });
+
+  const ohlcvFileEl = document.getElementById("ohlcv-file-input");
+  const ohlcvSymbolEl = document.getElementById("ohlcv-symbol");
+  const ohlcvTfEl = document.getElementById("ohlcv-timeframe");
+  const ohlcvNameEl = document.getElementById("ohlcv-name");
+  const ohlcvNotesEl = document.getElementById("ohlcv-notes");
+  const ohlcvFeedbackEl = document.getElementById("ohlcv-feedback");
+  const ohlcvDatasetsEl = document.getElementById("ohlcv-datasets-container");
+  const ohlcvDsCountEl = document.getElementById("ohlcv-ds-count");
+  const fvgResDatasetEl = document.getElementById("fvg-res-dataset");
+  const btDatasetEl = document.getElementById("bt-dataset");
+
+  async function loadBacktestLab() {
+    await loadOhlcvDatasets();
+    await loadBacktestHistory();
+  }
+
+  async function loadOhlcvDatasets() {
+    const datasets = await apiFetch("/api/ohlcv/datasets");
+    ohlcvDsCountEl.textContent = `${datasets.length} 個`;
+    ohlcvDatasetsEl.innerHTML = "";
+    fvgResDatasetEl.innerHTML = "";
+    btDatasetEl.innerHTML = "";
+
+    if (datasets.length === 0) {
+      ohlcvDatasetsEl.innerHTML = '<div class="empty-hint">尚未匯入 OHLCV 行情資料集，請先上傳或下載合成範例 CSV。</div>';
+      const emptyOpt = '<option value="">無可用資料集</option>';
+      fvgResDatasetEl.innerHTML = emptyOpt;
+      btDatasetEl.innerHTML = emptyOpt;
+      return;
+    }
+
+    datasets.forEach((ds) => {
+      const optHtml = `<option value="${ds.id}">#${ds.id} ${escapeHtml(ds.symbol)} ${escapeHtml(ds.timeframe)} (${ds.bar_count} 根)</option>`;
+      fvgResDatasetEl.insertAdjacentHTML("beforeend", optHtml);
+      btDatasetEl.insertAdjacentHTML("beforeend", optHtml);
+
+      const card = document.createElement("div");
+      card.className = "journal-card";
+      card.innerHTML = `
+        <div class="journal-card-head">
+          <strong>#${ds.id} ${escapeHtml(ds.name)} (${escapeHtml(ds.symbol)} · ${escapeHtml(ds.timeframe)})</strong>
+          <button type="button" class="btn btn-ghost btn-xs ds-del-btn">刪除</button>
+        </div>
+        <div class="help-text">
+          K 線數：${ds.bar_count} 根 | 時間範圍：${escapeHtml(ds.start_time || "-")} ~ ${escapeHtml(ds.end_time || "-")} | 時間缺口：${ds.gap_count} 處
+        </div>
+      `;
+      card.querySelector(".ds-del-btn").addEventListener("click", () => {
+        if (!window.confirm(`確定要刪除資料集「#${ds.id} ${ds.name}」及所有 K 線嗎？`)) return;
+        apiFetch(`/api/ohlcv/datasets/${ds.id}`, { method: "DELETE" }).then(() => loadOhlcvDatasets());
+      });
+      ohlcvDatasetsEl.appendChild(card);
+    });
+  }
+
+  document.getElementById("ohlcv-preview-btn").addEventListener("click", async () => {
+    const file = ohlcvFileEl.files[0];
+    ohlcvFeedbackEl.classList.add("hidden");
+    if (!file) {
+      ohlcvFeedbackEl.textContent = "請先選擇 OHLCV CSV 檔案。";
+      ohlcvFeedbackEl.classList.remove("hidden");
+      return;
+    }
+    const fd = new FormData();
+    fd.append("file", file);
+    if (ohlcvSymbolEl.value.trim()) fd.append("symbol", ohlcvSymbolEl.value.trim());
+    if (ohlcvTfEl.value) fd.append("timeframe", ohlcvTfEl.value);
+    try {
+      const res = await apiFetch("/api/ohlcv/preview", { method: "POST", body: fd });
+      ohlcvFeedbackEl.innerHTML = `預覽驗證通過：<strong>${escapeHtml(res.symbol)} ${escapeHtml(res.timeframe)}</strong>，有效 K 線 ${res.total_valid_rows} 根，檔案內重複 ${res.duplicate_in_file} 筆，時間缺口 ${res.gap_count} 處（${escapeHtml(res.start_time)} ~ ${escapeHtml(res.end_time)}）。`;
+      ohlcvFeedbackEl.classList.remove("hidden");
+    } catch (err) {
+      ohlcvFeedbackEl.textContent = `預覽失敗：${err.message}`;
+      ohlcvFeedbackEl.classList.remove("hidden");
+    }
+  });
+
+  document.getElementById("ohlcv-import-btn").addEventListener("click", async () => {
+    const file = ohlcvFileEl.files[0];
+    ohlcvFeedbackEl.classList.add("hidden");
+    if (!file) {
+      ohlcvFeedbackEl.textContent = "請先選擇 OHLCV CSV 檔案。";
+      ohlcvFeedbackEl.classList.remove("hidden");
+      return;
+    }
+    const fd = new FormData();
+    fd.append("file", file);
+    if (ohlcvSymbolEl.value.trim()) fd.append("symbol", ohlcvSymbolEl.value.trim());
+    if (ohlcvTfEl.value) fd.append("timeframe", ohlcvTfEl.value);
+    if (ohlcvNameEl.value.trim()) fd.append("name", ohlcvNameEl.value.trim());
+    if (ohlcvNotesEl.value.trim()) fd.append("notes", ohlcvNotesEl.value.trim());
+    try {
+      const res = await apiFetch("/api/ohlcv/import", { method: "POST", body: fd });
+      ohlcvFeedbackEl.innerHTML = `匯入完成：資料集 #${res.dataset.id}（新增 ${res.inserted} 根，略過重複 ${res.skipped_duplicates} 筆，時間缺口 ${res.gap_count} 處）。`;
+      ohlcvFeedbackEl.classList.remove("hidden");
+      await loadOhlcvDatasets();
+    } catch (err) {
+      ohlcvFeedbackEl.textContent = `匯入失敗：${err.message}`;
+      ohlcvFeedbackEl.classList.remove("hidden");
+    }
+  });
+
+  function renderKlineWithFvgSvg(containerId, bars, patterns) {
+    const el = document.getElementById(containerId);
+    if (!bars || bars.length === 0) {
+      el.innerHTML = '<div class="empty-hint">指定範圍內沒有 K 線資料。</div>';
+      return;
+    }
+    // Render bounded window (max 120 bars) for performance
+    const viewBars = bars.slice(-120);
+    const w = 780;
+    const h = 280;
+    const padX = 46;
+    const padY = 24;
+    const minP = Math.min(...viewBars.map((b) => Number(b.low)));
+    const maxP = Math.max(...viewBars.map((b) => Number(b.high)));
+    const span = Math.max(0.0001, maxP - minP);
+    const yScale = (p) => h - padY - ((p - minP) / span) * (h - padY * 2);
+    const slot = (w - padX * 2) / viewBars.length;
+    const bodyW = Math.max(2, slot * 0.6);
+
+    const tsToIdx = new Map();
+    viewBars.forEach((b, idx) => tsToIdx.set(b.timestamp, idx));
+
+    const fvgRects = (patterns || [])
+      .filter((p) => tsToIdx.has(p.formed_time))
+      .map((p) => {
+        const idx = tsToIdx.get(p.formed_time);
+        const x = padX + idx * slot;
+        const yTop = yScale(Number(p.upper));
+        const yBot = yScale(Number(p.lower));
+        const rectH = Math.max(2, yBot - yTop);
+        const fill = p.direction === "LONG" ? "rgba(34, 197, 94, 0.22)" : "rgba(239, 68, 68, 0.22)";
+        const stroke = p.direction === "LONG" ? "#22c55e" : "#ef4444";
+        return `<rect x="${x.toFixed(1)}" y="${yTop.toFixed(1)}" width="${Math.max(12, w - padX - x).toFixed(1)}" height="${rectH.toFixed(1)}" fill="${fill}" stroke="${stroke}" stroke-width="0.6" stroke-dasharray="2,2" />`;
+      })
+      .join("");
+
+    const candles = viewBars
+      .map((b, idx) => {
+        const cx = padX + idx * slot + slot / 2;
+        const isBull = Number(b.close) >= Number(b.open);
+        const col = isBull ? "#22c55e" : "#ef4444";
+        const yH = yScale(Number(b.high));
+        const yL = yScale(Number(b.low));
+        const yO = yScale(Number(b.open));
+        const yC = yScale(Number(b.close));
+        const yTop = Math.min(yO, yC);
+        const bodyH = Math.max(1.5, Math.abs(yC - yO));
+        return `
+          <line x1="${cx.toFixed(1)}" y1="${yH.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${yL.toFixed(1)}" stroke="${col}" stroke-width="1" />
+          <rect x="${(cx - bodyW / 2).toFixed(1)}" y="${yTop.toFixed(1)}" width="${bodyW.toFixed(1)}" height="${bodyH.toFixed(1)}" fill="${col}" />
+        `;
+      })
+      .join("");
+
+    el.innerHTML = `
+      <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="FVG K-Line Chart">
+        <text x="${padX}" y="14" fill="#8b949e" font-size="11">High: ${maxP} | 顯示 ${viewBars.length} 根 K 線（綠框=Bullish FVG / 紅框=Bearish FVG）</text>
+        <text x="${padX}" y="${h - 6}" fill="#8b949e" font-size="11">Low: ${minP} | ${escapeHtml(viewBars[0].timestamp)} ~ ${escapeHtml(viewBars[viewBars.length - 1].timestamp)}</text>
+        ${fvgRects}
+        ${candles}
+      </svg>
+    `;
+  }
+
+  document.getElementById("fvg-res-run-btn").addEventListener("click", async () => {
+    const dsId = Number(fvgResDatasetEl.value);
+    if (!dsId) return;
+    const payload = {
+      dataset_id: dsId,
+      direction: document.getElementById("fvg-res-direction").value,
+      min_size: Number(document.getElementById("fvg-res-min-size").value || 0),
+      lookahead_bars: Number(document.getElementById("fvg-res-lookahead").value || 20),
+      start_time: document.getElementById("fvg-res-start").value.trim() || null,
+      end_time: document.getElementById("fvg-res-end").value.trim() || null,
+    };
+    const [res, barsRes] = await Promise.all([
+      apiFetch("/api/patterns/fvg/research", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }),
+      apiFetch(`/api/ohlcv/datasets/${dsId}/bars?limit=150`),
+    ]);
+
+    const sumEl = document.getElementById("fvg-res-summary");
+    const notesEl = document.getElementById("fvg-res-notes");
+    if (!res.has_data) {
+      sumEl.innerHTML = `<div class="empty-hint">${escapeHtml(res.message || "無資料")}</div>`;
+      notesEl.textContent = "";
+      return;
+    }
+    const ov = res.overall;
+    const cards = [
+      { label: "FVG 總數", value: `${res.total_fvg} (多 ${res.direction_distribution.LONG} / 空 ${res.direction_distribution.SHORT})` },
+      { label: "首次觸及率", value: `${ov.first_touch_rate ?? "-"}%` },
+      { label: "50% 回補率", value: `${ov.fill_50_rate ?? "-"}%` },
+      { label: "完全回補率 (排除截尾)", value: `${ov.full_fill_rate ?? "未定義"}%` },
+      { label: "截尾樣本數", value: `${ov.censored_count} 筆` },
+      { label: "平均完全回補 K 線數", value: ov.avg_bars_to_full_fill ?? "-" },
+    ];
+    sumEl.innerHTML = cards
+      .map((c) => `<div class="perf-box"><div class="label">${escapeHtml(c.label)}</div><div class="value">${escapeHtml(c.value)}</div></div>`)
+      .join("");
+    notesEl.textContent = `${res.mfe_mae_reference} ${res.censored_note} ${res.research_disclaimer}`;
+    renderKlineWithFvgSvg("fvg-kline-chart", barsRes.bars, res.patterns);
+  });
+
+  function renderBacktestResult(res) {
+    const card = document.getElementById("bt-result-card");
+    card.classList.remove("hidden");
+    const runId = res.run_id || res.id;
+    document.getElementById("bt-result-title").textContent = `回測結果 Run #${runId}（${res.dataset ? res.dataset.symbol : res.symbol}）`;
+    document.getElementById("bt-export-csv-link").href = `/api/backtest/runs/${runId}/export`;
+
+    const ov = res.summary.overall;
+    const kpiItems = [
+      { label: "回測交易筆數", value: ov.total },
+      { label: "勝率", value: ov.win_rate !== null ? `${ov.win_rate}%` : "無" },
+      { label: "總淨損益", value: ov.total_net_pnl },
+      { label: "Expectancy", value: ov.expectancy ?? "無" },
+      { label: "Profit Factor", value: ov.profit_factor ?? "未定義" },
+      { label: "最大回撤", value: ov.max_drawdown },
+      { label: "平均獲利 / 虧損", value: `${ov.avg_win ?? "無"} / ${ov.avg_loss ?? "無"}` },
+      { label: "K 線內歧義事件", value: `${res.summary.ambiguous_bar_count} 筆` },
+    ];
+    document.getElementById("bt-kpis").innerHTML = kpiItems
+      .map((i) => `<div class="perf-box"><div class="label">${escapeHtml(i.label)}</div><div class="value">${escapeHtml(i.value)}</div></div>`)
+      .join("");
+    document.getElementById("bt-limitations").textContent = (res.summary.limitations || []).join(" ");
+
+    renderLineChartSvg("bt-equity-chart", res.summary.equity_curve, "cum_pnl", "#3b82f6", "無回測交易可繪製曲線");
+    renderLineChartSvg("bt-drawdown-chart", res.summary.drawdown_curve, "drawdown", "#ef4444", "無回測交易可繪製回撤");
+
+    const trades = res.trades || [];
+    const tblEl = document.getElementById("bt-trades-table");
+    if (trades.length === 0) {
+      tblEl.innerHTML = '<div class="empty-hint">本次回測條件下未觸發任何成交交易。</div>';
+      return;
+    }
+    tblEl.innerHTML = `
+      <table>
+        <thead>
+          <tr><th>#</th><th>方向</th><th>進場時間</th><th>出場時間</th><th>進場價</th><th>出場價</th><th>出場原因</th><th>毛損益</th><th>成本</th><th>淨損益</th><th>單位</th></tr>
+        </thead>
+        <tbody>
+          ${trades.map((t) => `
+            <tr>
+              <td>${t.id}</td>
+              <td>${escapeHtml(t.direction)}</td>
+              <td>${escapeHtml(t.entry_time)}</td>
+              <td>${escapeHtml(t.exit_time)}</td>
+              <td>${t.entry_price}</td>
+              <td>${t.exit_price}</td>
+              <td>${escapeHtml(t.exit_reason)}</td>
+              <td>${t.gross_pnl}</td>
+              <td>${t.trading_cost}</td>
+              <td class="${t.net_pnl >= 0 ? "pnl-pos" : "pnl-neg"}">${t.net_pnl}</td>
+              <td>${escapeHtml(t.pnl_unit)}</td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    `;
+  }
+
+  document.getElementById("bt-run-btn").addEventListener("click", async () => {
+    const dsId = Number(btDatasetEl.value);
+    if (!dsId) return;
+    const optNum = (id) => {
+      const v = document.getElementById(id).value.trim();
+      return v ? Number(v) : null;
+    };
+    const payload = {
+      dataset_id: dsId,
+      direction: document.getElementById("bt-direction").value,
+      entry_mode: document.getElementById("bt-entry-mode").value,
+      entry_level: document.getElementById("bt-entry-level").value,
+      reward_risk_ratio: Number(document.getElementById("bt-rr").value || 2.0),
+      order_expiry_bars: Number(document.getElementById("bt-expiry").value || 10),
+      max_hold_bars: Number(document.getElementById("bt-max-hold").value || 30),
+      stop_buffer_ticks: Number(document.getElementById("bt-sl-buf").value || 0),
+      tick_size: optNum("bt-tick-size"),
+      tick_value: optNum("bt-tick-value"),
+      fee_per_side: Number(document.getElementById("bt-fee").value || 0),
+      slippage_ticks: Number(document.getElementById("bt-slippage").value || 0),
+      strategy_note_id: optNum("bt-strategy-id"),
+    };
+    const res = await apiFetch("/api/backtest/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    renderBacktestResult(res);
+    await loadBacktestHistory();
+  });
+
+  async function loadBacktestHistory() {
+    const runs = await apiFetch("/api/backtest/runs");
+    const listEl = document.getElementById("bt-history-list");
+    listEl.innerHTML = "";
+    if (!runs || runs.length === 0) {
+      listEl.innerHTML = '<div class="empty-hint">尚無歷史回測紀錄。</div>';
+      return;
+    }
+    runs.forEach((r) => {
+      const ov = r.summary.overall;
+      const card = document.createElement("div");
+      card.className = "journal-card";
+      card.innerHTML = `
+        <div class="journal-card-head">
+          <strong>Run #${r.id}｜${escapeHtml(r.symbol)} ${escapeHtml(r.timeframe)} (${escapeHtml(r.strategy_name)})</strong>
+          <button type="button" class="btn btn-secondary btn-xs bt-view-btn">檢視明細</button>
+        </div>
+        <div class="help-text">
+          筆數：${ov.total} | 勝率：${ov.win_rate ?? "-"}% | 淨損益：${ov.total_net_pnl} | 最大回撤：${ov.max_drawdown} | 時間：${escapeHtml(r.created_at)}
+        </div>
+      `;
+      card.querySelector(".bt-view-btn").addEventListener("click", async () => {
+        const detail = await apiFetch(`/api/backtest/runs/${r.id}`);
+        renderBacktestResult(detail);
+      });
+      listEl.appendChild(card);
+    });
+  }
 
   // 初始化啟動
   (async function init() {

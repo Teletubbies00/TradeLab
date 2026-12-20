@@ -1085,3 +1085,19 @@ th {
     grid-column: span 1;
   }
 }
+
+
+/* M5: 回測實驗室分頁 */
+.subtabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.bt-tab {
+  display: none;
+}
+
+.bt-tab.active {
+  display: block;
+}

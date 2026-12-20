@@ -234,20 +234,22 @@ def search_candidate_trades(
     where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
     safe_limit = max(1, min(int(limit), 50))
 
-    initialize_database(db_path=db_path, quiet=True)
-    with open_connection(db_path=db_path) as connection:
-        rows = connection.execute(
-            f"""
-            SELECT id, symbol, side, entry_time, exit_time,
-                   quantity, entry_price, exit_price, net_pnl, notes
-            FROM trades
-            {where_clause}
-            ORDER BY exit_time DESC, id DESC
-            LIMIT ?
-            """,
-            [*params, safe_limit],
-        ).fetchall()
-    return [dict(r) for r in rows]
+    try:
+        with open_connection(db_path=db_path, readonly=True) as connection:
+            rows = connection.execute(
+                f"""
+                SELECT id, symbol, side, entry_time, exit_time,
+                       quantity, entry_price, exit_price, net_pnl, notes
+                FROM trades
+                {where_clause}
+                ORDER BY exit_time DESC, id DESC
+                LIMIT ?
+                """,
+                [*params, safe_limit],
+            ).fetchall()
+        return [dict(r) for r in rows]
+    except sqlite3.Error:
+        return []
 
 
 def create_journal(

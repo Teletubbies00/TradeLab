@@ -17,3 +17,10 @@
 - [ ] 更新後正式專案規劃文件（15%）、8~15 頁技術報告（8%）、可執行系統（12%）、測試與自評（5%）。
 - [ ] 技術選擇表（LLM、Memory、Tool、ReAct、Self-Reflection、RAG、Multi-Agent、Guardrails）。
 - [ ] 確認未包含私人交易資料、`.db` 或機密設定於 Git。
+
+
+- [ ] **M5 工具數量稀釋與迴圈問題（`v0.4.0-m5-r3`）**：當註冊工具擴增至 16 個後，`qwen3:8b` 在 12 題 Benchmark 中出現工具選擇退步（T04 猜測參數、T08/T09 誤選 `get_strategy_note_detail`）以及在 FVG 研究提問後重複呼叫 `query_backtest_runs` 觸發 5 步上限；M7 需實作依意圖或頁面對應之精簡工具路由/子集化。
+- [ ] **M5 聊天 `prepare_trade_journal` / `Trace` 面板檢查**：於瀏覽器實測時觀察到 `#trace-content` 在部分情況未即時渲染，需於 M7 覆核前端 Trace 顯示同步。
+- [ ] **回測進場當根 K 線成交順序歧義**：驗證保守停損優先規則（`same_bar_ambiguous_sl`）與歧義事件計數及說明一致性。
+- [ ] **FVG 各回補率截尾樣本與分母一致性**：覆核首次觸及、50% 與完全回補率之截尾樣本（`is_censored`）排除與分母標示。
+- [ ] **回測交易成本、滑價與損益單位一致性**：覆核 Tick Size/Value 存在時以 `currency` 計算，缺失時僅以 `price_points` 輸出。

@@ -1,4 +1,4 @@
-# TradeLab AI Agent — Web API 規格（v0.4.0-m4）
+# TradeLab AI Agent — Web API 規格（v0.4.0-m5）
 
 > 基底位址：`http://127.0.0.1:8000`（僅限本機存取，寫入端點啟用 Origin 來源檢查，拒絕非本機跨來源請求）。
 
@@ -115,3 +115,20 @@
 
 ### `GET /api/dashboard`
 - **用途**：依 `symbol`、`date_from`、`date_to` 回傳後端直接計算之交易績效摘要、累積損益與回撤曲線、商品/方向/進場小時分組、日誌行為摘要及策略知識庫統計。
+
+
+---
+
+## 6. OHLCV 行情、FVG 研究與策略回測（M5 新增）
+
+### `GET /api/ohlcv/sample`、`POST /api/ohlcv/preview`、`POST /api/ohlcv/import`
+- **用途**：下載合成 MNQ 15m 範例、預覽驗證 OHLCV CSV（不寫入 DB）、批次匯入至 `ohlcv_datasets` / `ohlcv_bars`（限 20 MB，含時間重複與缺口偵測）。
+
+### `GET /api/ohlcv/datasets`、`GET /api/ohlcv/datasets/{dataset_id}/bars`、`DELETE /api/ohlcv/datasets/{dataset_id}`
+- **用途**：查詢資料集摘要、依時間範圍與 `limit` 查詢 K 線（供前端 K 線圖分段渲染）與級聯刪除。
+
+### `POST /api/patterns/fvg/research`
+- **用途**：執行 FVG 統計研究（總數、方向分布、觸及/50%/完全回補率、截尾樣本與參考 MFE/MAE）。
+
+### `POST /api/backtest/run`、`GET /api/backtest/runs`、`GET /api/backtest/runs/{run_id}`、`GET /api/backtest/runs/{run_id}/export`、`POST /api/backtest/runs/{run_id}/link-strategy`
+- **用途**：執行可設定參數之 FVG 回踩回測、查詢歷史回測、匯出交易明細 CSV 與關聯至 M4 策略研究紀錄（與真實 `trades` 表完全隔離）。

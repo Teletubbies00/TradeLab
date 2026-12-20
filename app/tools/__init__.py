@@ -10,6 +10,13 @@ from app.tools.journal_tools import (
     query_trade_journals,
     search_candidate_trades,
 )
+from app.tools.market_tools import (
+    MARKET_TOOL_SPECS,
+    list_ohlcv_datasets,
+    query_backtest_runs,
+    run_fvg_backtest,
+    run_fvg_research,
+)
 from app.tools.registry import ConfirmationRequiredError, ToolRegistry, ToolSpec
 from app.tools.strategy_tools import (
     STRATEGY_TOOL_SPECS,
@@ -33,6 +40,7 @@ def create_default_registry() -> ToolRegistry:
         *JOURNAL_TOOL_SPECS,
         *ANALYTICS_TOOL_SPECS,
         *STRATEGY_TOOL_SPECS,
+        *MARKET_TOOL_SPECS,
     ]:
         registry.register(spec)
     return registry
@@ -49,10 +57,14 @@ __all__ = [
     "diagnose_trading_issues",
     "get_strategy_note_detail",
     "get_trade_statistics",
+    "list_ohlcv_datasets",
     "prepare_strategy_note",
     "prepare_strategy_update",
     "prepare_trade_journal",
+    "query_backtest_runs",
     "query_strategy_notes",
     "query_trade_journals",
+    "run_fvg_backtest",
+    "run_fvg_research",
     "search_candidate_trades",
 ]

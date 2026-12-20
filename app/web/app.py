@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -32,6 +32,24 @@ from app.services.analytics_service import (
     analyze_journal_behavior,
     get_dashboard_data,
     get_performance_analysis,
+)
+from app.services.backtest_engine import (
+    export_backtest_trades_csv,
+    get_backtest_run,
+    link_backtest_to_strategy,
+    list_backtest_runs,
+    run_fvg_backtest,
+)
+from app.services.fvg_research_service import run_fvg_research
+from app.services.ohlcv_service import (
+    MAX_OHLCV_UPLOAD_BYTES,
+    delete_ohlcv_dataset,
+    generate_synthetic_ohlcv_csv,
+    get_ohlcv_dataset,
+    import_ohlcv_csv,
+    list_ohlcv_datasets,
+    preview_ohlcv_csv,
+    query_ohlcv_bars,
 )
 from app.services.strategy_service import (
     cancel_strategy_draft,
@@ -63,8 +81,11 @@ from app.services.trade_service import (
 from app.web.schemas import (
     ChatRequest,
     ChatResponse,
+    FVGBacktestRequest,
+    FVGResearchRequest,
     JournalPayload,
     JournalUpdatePayload,
+    LinkStrategyRequest,
     MessageFeedbackRequest,
     SessionCreateRequest,
     SessionResponse,
@@ -74,7 +95,7 @@ from app.web.schemas import (
     SystemStatusResponse,
 )
 
-APP_VERSION = "0.4.0-m4"
+APP_VERSION = "0.4.0-m5"
 WRITE_DRAFT_TOOLS = {
     "prepare_trade_journal",
     "prepare_strategy_note",
@@ -810,6 +831,206 @@ def create_app() -> FastAPI:
                 symbol=symbol,
                 date_from=date_from,
                 date_to=date_to,
+            )
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+
+    # ---- M5: OHLCV 行情、FVG 型態研究與策略回測 API ----
+    async def _read_ohlcv_upload(file: UploadFile) -> str:
+        raw = await file.read(MAX_OHLCV_UPLOAD_BYTES + 1)
+        if len(raw) > MAX_OHLCV_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"OHLCV 檔案大小超過上限（最大 {MAX_OHLCV_UPLOAD_BYTES // (1024 * 1024)} MB）",
+            )
+        if not raw:
+            raise HTTPException(status_code=400, detail="上傳的檔案為空")
+        try:
+            return raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raise HTTPException(status_code=400, detail="CSV 必須為 UTF-8 編碼")
+
+    @fastapi_app.get("/api/ohlcv/sample")
+    async def api_ohlcv_sample():
+        return PlainTextResponse(
+            content=generate_synthetic_ohlcv_csv(),
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": "attachment; filename=synthetic_mnq_15m_ohlcv.csv"
+            },
+        )
+
+    @fastapi_app.post("/api/ohlcv/preview")
+    async def api_preview_ohlcv(
+        file: UploadFile = File(...),
+        symbol: str | None = Form(default=None),
+        timeframe: str | None = Form(default=None),
+    ):
+        csv_text = await _read_ohlcv_upload(file)
+        try:
+            return await asyncio.to_thread(
+                preview_ohlcv_csv,
+                csv_text,
+                symbol=symbol,
+                timeframe=timeframe,
+            )
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+
+    @fastapi_app.post("/api/ohlcv/import")
+    async def api_import_ohlcv(
+        file: UploadFile = File(...),
+        symbol: str | None = Form(default=None),
+        timeframe: str | None = Form(default=None),
+        name: str | None = Form(default=None),
+        notes: str = Form(default=""),
+    ):
+        csv_text = await _read_ohlcv_upload(file)
+        try:
+            return await asyncio.to_thread(
+                import_ohlcv_csv,
+                csv_text,
+                symbol=symbol,
+                timeframe=timeframe,
+                name=name,
+                notes=notes,
+            )
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except sqlite3.Error as err:
+            raise HTTPException(status_code=500, detail=f"資料庫錯誤：{err}")
+
+    @fastapi_app.get("/api/ohlcv/datasets")
+    async def api_list_ohlcv_datasets(
+        symbol: str | None = Query(default=None),
+        timeframe: str | None = Query(default=None),
+    ):
+        return await asyncio.to_thread(
+            list_ohlcv_datasets,
+            symbol=symbol,
+            timeframe=timeframe,
+        )
+
+    @fastapi_app.get("/api/ohlcv/datasets/{dataset_id}/bars")
+    async def api_get_ohlcv_bars(
+        dataset_id: int,
+        start_time: str | None = Query(default=None),
+        end_time: str | None = Query(default=None),
+        limit: int = Query(default=150, ge=1, le=500),
+        offset: int = Query(default=0, ge=0),
+    ):
+        ds = await asyncio.to_thread(get_ohlcv_dataset, dataset_id)
+        if not ds:
+            raise HTTPException(status_code=404, detail="找不到指定的 OHLCV 資料集")
+        try:
+            bars = await asyncio.to_thread(
+                query_ohlcv_bars,
+                dataset_id,
+                start_time=start_time,
+                end_time=end_time,
+                limit=limit,
+                offset=offset,
+            )
+            return {"dataset": ds, "count": len(bars), "bars": bars}
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+
+    @fastapi_app.delete("/api/ohlcv/datasets/{dataset_id}")
+    async def api_delete_ohlcv_dataset(dataset_id: int):
+        deleted = await asyncio.to_thread(delete_ohlcv_dataset, dataset_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="找不到指定的 OHLCV 資料集")
+        return {"deleted": True, "dataset_id": dataset_id}
+
+    @fastapi_app.post("/api/patterns/fvg/research")
+    async def api_fvg_research(payload: FVGResearchRequest):
+        try:
+            return await asyncio.to_thread(
+                run_fvg_research,
+                payload.dataset_id,
+                direction=payload.direction,
+                min_size=payload.min_size,
+                tick_size=payload.tick_size,
+                lookahead_bars=payload.lookahead_bars,
+                start_time=payload.start_time,
+                end_time=payload.end_time,
+            )
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+
+    @fastapi_app.post("/api/backtest/run")
+    async def api_run_backtest(payload: FVGBacktestRequest):
+        try:
+            return await asyncio.to_thread(
+                run_fvg_backtest,
+                payload.dataset_id,
+                direction=payload.direction,
+                start_time=payload.start_time,
+                end_time=payload.end_time,
+                min_fvg_size=payload.min_fvg_size,
+                entry_mode=payload.entry_mode,
+                entry_level=payload.entry_level,
+                order_expiry_bars=payload.order_expiry_bars,
+                stop_buffer_ticks=payload.stop_buffer_ticks,
+                reward_risk_ratio=payload.reward_risk_ratio,
+                max_hold_bars=payload.max_hold_bars,
+                quantity=payload.quantity,
+                tick_size=payload.tick_size,
+                tick_value=payload.tick_value,
+                fee_per_side=payload.fee_per_side,
+                slippage_ticks=payload.slippage_ticks,
+                strategy_note_id=payload.strategy_note_id,
+                save_run=True,
+            )
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except sqlite3.Error as err:
+            raise HTTPException(status_code=500, detail=f"資料庫錯誤：{err}")
+
+    @fastapi_app.get("/api/backtest/runs")
+    async def api_list_backtest_runs(
+        dataset_id: int | None = Query(default=None),
+        symbol: str | None = Query(default=None),
+        limit: int = Query(default=30, ge=1, le=100),
+    ):
+        return await asyncio.to_thread(
+            list_backtest_runs,
+            dataset_id=dataset_id,
+            symbol=symbol,
+            limit=limit,
+        )
+
+    @fastapi_app.get("/api/backtest/runs/{run_id}")
+    async def api_get_backtest_run(run_id: int):
+        run = await asyncio.to_thread(get_backtest_run, run_id)
+        if not run:
+            raise HTTPException(status_code=404, detail="找不到指定的回測紀錄")
+        return run
+
+    @fastapi_app.get("/api/backtest/runs/{run_id}/export")
+    async def api_export_backtest_csv(run_id: int):
+        try:
+            csv_text = await asyncio.to_thread(export_backtest_trades_csv, run_id)
+            return PlainTextResponse(
+                content=csv_text,
+                media_type="text/csv; charset=utf-8",
+                headers={
+                    "Content-Disposition": f"attachment; filename=backtest_run_{run_id}.csv"
+                },
+            )
+        except ValueError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+
+    @fastapi_app.post("/api/backtest/runs/{run_id}/link-strategy")
+    async def api_link_backtest_strategy(
+        run_id: int,
+        payload: LinkStrategyRequest,
+    ):
+        try:
+            return await asyncio.to_thread(
+                link_backtest_to_strategy,
+                run_id,
+                payload.strategy_note_id,
             )
         except ValueError as err:
             raise HTTPException(status_code=400, detail=str(err))

@@ -157,3 +157,37 @@ class StrategyNoteUpdatePayload(BaseModel):
     backtest_ref_id: int | None = None
     tags: list[str] | None = None
     status: str | None = None
+
+
+class FVGResearchRequest(BaseModel):
+    dataset_id: int = Field(..., ge=1)
+    direction: str = Field(default="ALL")
+    min_size: float = Field(default=0.0, ge=0.0)
+    tick_size: float | None = Field(default=None, gt=0.0)
+    lookahead_bars: int = Field(default=20, ge=1, le=500)
+    start_time: str | None = None
+    end_time: str | None = None
+
+
+class FVGBacktestRequest(BaseModel):
+    dataset_id: int = Field(..., ge=1)
+    direction: str = Field(default="ALL")
+    start_time: str | None = None
+    end_time: str | None = None
+    min_fvg_size: float = Field(default=0.0, ge=0.0)
+    entry_mode: str = Field(default="limit_pullback")
+    entry_level: str = Field(default="mid_50")
+    order_expiry_bars: int = Field(default=10, ge=1, le=500)
+    stop_buffer_ticks: int = Field(default=0, ge=0)
+    reward_risk_ratio: float = Field(default=2.0, gt=0.0)
+    max_hold_bars: int = Field(default=30, ge=1, le=1000)
+    quantity: int = Field(default=1, ge=1)
+    tick_size: float | None = Field(default=None, gt=0.0)
+    tick_value: float | None = Field(default=None, gt=0.0)
+    fee_per_side: float = Field(default=0.0, ge=0.0)
+    slippage_ticks: float = Field(default=0.0, ge=0.0)
+    strategy_note_id: int | None = Field(default=None, ge=1)
+
+
+class LinkStrategyRequest(BaseModel):
+    strategy_note_id: int = Field(..., ge=1)

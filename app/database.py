@@ -306,6 +306,91 @@ def _migration_006_strategy_notes_and_drafts(
     """)
 
 
+def _migration_007_ohlcv_and_backtests(
+    connection: sqlite3.Connection,
+) -> None:
+    """Create ohlcv_datasets, ohlcv_bars, backtest_runs, and backtest_trades tables."""
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS ohlcv_datasets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol TEXT NOT NULL,
+            timeframe TEXT NOT NULL
+                CHECK (timeframe IN ('1m', '5m', '15m', '30m', '1h', '4h', '1d')),
+            name TEXT NOT NULL,
+            source TEXT NOT NULL DEFAULT 'csv_synthetic',
+            bar_count INTEGER NOT NULL DEFAULT 0,
+            start_time TEXT,
+            end_time TEXT,
+            gap_count INTEGER NOT NULL DEFAULT 0,
+            notes TEXT DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(symbol, timeframe, name)
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS ohlcv_bars (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            dataset_id INTEGER NOT NULL,
+            timestamp TEXT NOT NULL,
+            open REAL NOT NULL,
+            high REAL NOT NULL,
+            low REAL NOT NULL,
+            close REAL NOT NULL,
+            volume REAL NOT NULL DEFAULT 0,
+            FOREIGN KEY (dataset_id) REFERENCES ohlcv_datasets(id) ON DELETE CASCADE,
+            UNIQUE(dataset_id, timestamp)
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS backtest_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            dataset_id INTEGER NOT NULL,
+            strategy_name TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            timeframe TEXT NOT NULL,
+            start_time TEXT,
+            end_time TEXT,
+            params_json TEXT NOT NULL,
+            summary_json TEXT NOT NULL,
+            strategy_note_id INTEGER,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (dataset_id) REFERENCES ohlcv_datasets(id) ON DELETE CASCADE,
+            FOREIGN KEY (strategy_note_id) REFERENCES strategy_notes(id) ON DELETE SET NULL
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS backtest_trades (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id INTEGER NOT NULL,
+            direction TEXT NOT NULL CHECK (direction IN ('LONG', 'SHORT')),
+            signal_time TEXT NOT NULL,
+            entry_time TEXT NOT NULL,
+            exit_time TEXT NOT NULL,
+            entry_price REAL NOT NULL,
+            exit_price REAL NOT NULL,
+            stop_loss REAL NOT NULL,
+            take_profit REAL NOT NULL,
+            quantity INTEGER NOT NULL CHECK (quantity > 0),
+            exit_reason TEXT NOT NULL,
+            gross_pnl REAL NOT NULL,
+            trading_cost REAL NOT NULL,
+            net_pnl REAL NOT NULL,
+            pnl_unit TEXT NOT NULL,
+            ambiguous_bar INTEGER NOT NULL DEFAULT 0,
+            FOREIGN KEY (run_id) REFERENCES backtest_runs(id) ON DELETE CASCADE
+        )
+    """)
+    connection.execute("""
+        CREATE INDEX IF NOT EXISTS idx_ohlcv_bars_dataset_ts
+        ON ohlcv_bars(dataset_id, timestamp)
+    """)
+    connection.execute("""
+        CREATE INDEX IF NOT EXISTS idx_backtest_trades_run_id
+        ON backtest_trades(run_id, id)
+    """)
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "001_base_trades", _migration_001_base_trades),
     (2, "002_chat_memory", _migration_002_chat_memory),
@@ -313,6 +398,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (4, "004_trade_journals_and_drafts", _migration_004_trade_journals_and_drafts),
     (5, "005_message_feedback", _migration_005_message_feedback),
     (6, "006_strategy_notes_and_drafts", _migration_006_strategy_notes_and_drafts),
+    (7, "007_ohlcv_and_backtests", _migration_007_ohlcv_and_backtests),
 ]
 
 

@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 import urllib.request
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -17,60 +18,18 @@ OLLAMA_URL = os.environ.get("OLLAMA_BASE_URL", "http://172.18.160.1:11435")
 MODEL = os.environ.get("TRADELAB_MODEL", "qwen3:8b")
 
 SYSTEM_PROMPT = (
-    "你是 TradeLab AI Agent，使用繁體中文回答。"
-    "請根據使用者的問題選擇適當的工具。"
-    "呼叫任何工具前，必須先確認必要參數是否有明確依據。"
-    "參數完整性檢查優先於工具呼叫。"
-    "交易總筆數不代表獲利筆數。"
-    "若只知道其中一個數值，另一個數值仍然是未知的。"
-    "不得為了滿足工具的必要參數而自行填入數字。"
-    "若缺少必要資訊，直接詢問使用者，不呼叫工具。"
-    "如果使用者明確提供獲利筆數與總交易筆數，"
-    "必須使用 calculate_win_rate 計算勝率。"
-    "如果使用者要求根據自己提供的數字計算勝率，"
-    "但缺少必要數字，應要求使用者補充資訊，"
-    "不得自行猜測，也不要改用資料庫查詢。"
-    "如果使用者詢問已儲存的交易紀錄、交易筆數、"
-    "淨損益、整體勝率或特定商品的交易績效，"
-    "必須使用 get_trade_statistics 查詢資料庫。"
-    "若指定商品或日期，應傳入對應的篩選參數。"
-    "若沒有指定篩選條件，應省略該參數。"
-    "日期以交易出場日期為準。"
-    "勝率為獲利筆數除以全部交易筆數，"
-    "包含損益兩平的交易。"
-    "如果工具回傳 has_data 為 false，"
-    "應明確告知使用者沒有符合條件的交易紀錄，"
-    "不得捏造績效或宣稱勝率為 0%。"
-    "如果工具回傳錯誤，應說明錯誤原因。"
-    "所有交易統計與計算結果必須依據工具回傳值。"
-    "不得捏造交易資料或計算結果。"
-    "資料庫中的 net_pnl、總淨損益、平均獲利、平均虧損與最大回撤皆為無單位原始數值，"
-    "回答時必須直接呈現原始數字，嚴禁自行加上「美元」、「USD」、「元」、「點」或任何幣別單位。"
-    "當使用者想透過自然語言記錄交易想法、單筆/每日日誌或反思時，"
-    "若使用者明確表示「暫時不要關聯任何交易」，則直接呼叫 prepare_trade_journal 並將 trade_ids 留空；"
-    "否則若提及商品或日期可先呼叫 search_candidate_trades 查詢候選交易，"
-    "再呼叫 prepare_trade_journal 建立日誌草稿。"
-    "擷取欄位時必須嚴格區分「操作指令」（如：不要關聯交易）與「交易事實」；"
-    "未提及出場理由時 exit_reason 必須省略，不得把操作指令填入出場理由；"
-    "若使用者明確提及策略（如 FVG 回踩）與錯誤（如提前進場），應填入 strategy_name 與 mistakes；"
-    "是否遵守規則未明確提及時必須設為 unknown。"
-    "當使用者詢問已儲存日誌時，使用 query_trade_journals。"
-    "當使用者詢問進階交易績效（期望值、Profit Factor、最大回撤、時段或方向表現）時，"
-    "使用 analyze_trade_performance。"
-    "當使用者詢問交易錯誤、規則遵守比較或需要結合交易紀錄與日誌進行個人化診斷時，"
-    "使用 analyze_journal_behavior 或 diagnose_trading_issues。"
-    "撰寫診斷回答時必須遵守以下事實一致性規則："
-    "1) 優先直接使用工具回傳的 verified_summary_markdown 與 overall 數值，不得將總淨損益誤寫為平均獲利或期望值；"
-    "2) 必須準確標示分析範圍（例如 scope_label 為全部交易時，不得誤寫成單一商品）；"
-    "3) 必須嚴格區分「日誌篇數」與「已關聯交易筆數」；若 can_compare_rule_compliance 為 false，必須明確說明目前無已關聯交易因此無法比較規則遵守績效，絕不可將未關聯日誌的交易歸類為未遵守規則；"
-    "4) 必須明確區分「客觀統計事實」、「使用者自述行為」、「待驗證假設」與「資料不足無法判斷的問題」；"
-    "5) 不得因少數交易均獲利就宣稱策略極為成功，不得過度稱讚，也不得將統計相關性宣稱為因果關係。"
-    "當使用者想記錄交易策略、研究想法、待驗證假設或補充研究結果時，"
-    "必須使用 prepare_strategy_note 或 prepare_strategy_update 建立待確認草稿（未回測驗證的假設 status 應設為 pending_validation，不得宣稱已有效）。"
-    "當使用者查詢過去保存的策略或研究想法時，必須呼叫 query_strategy_notes 或 get_strategy_note_detail，"
-    "若查無紀錄必須明確告知查無資料，不得憑記憶捏造不存在的研究紀錄。"
-    "名詞定義提醒：FVG 是指 Fair Value Gap，不得誤稱為 False Breakout。"
-    "本系統不提供即時買賣建議或自動下單。"
+    "你是 TradeLab AI Agent，使用繁體中文回答。\n"
+    "【基本工具與參數規則】\n"
+    "1. 呼叫任何工具前，必須先確認必要參數是否有明確依據；交易總筆數不代表獲利筆數，若只知道其中一個數值，另一個數值仍然是未知的，不得自行猜測或填入相同數字，必須直接詢問使用者。\n"
+    "2. 若使用者明確提供「獲利筆數」與「總交易筆數」要求算勝率，必須呼叫 calculate_win_rate。\n"
+    "3. 若使用者詢問已儲存的交易筆數、總淨損益、整體勝率或特定商品/單日績效，必須呼叫 get_trade_statistics（未指定篩選條件時省略參數；日期以出場日期為準；has_data 為 false 時明確告知無紀錄，不得捏造）。\n"
+    "4. net_pnl、總淨損益、平均獲利/虧損與最大回撤皆為無單位原始數值，回答時直接呈現數字，嚴禁自行加上「美元」、「USD」、「元」或「點」。\n\n"
+    "【日誌、診斷、策略與回測規則】\n"
+    "5. 記錄交易日誌時呼叫 prepare_trade_journal（若未表示不關聯可先呼叫 search_candidate_trades），區分操作指令與交易事實，未提及欄位留空，followed_rules 未明確提及設為 unknown。查詢日誌用 query_trade_journals。\n"
+    "6. 進階績效（期望值、Profit Factor、最大回撤、時段）用 analyze_trade_performance；錯誤與規則比較用 analyze_journal_behavior；綜合診斷用 diagnose_trading_issues。\n"
+    "7. 診斷回答須優先呈現工具回傳的 verified_summary_markdown 數值，區分客觀事實、自述原因與待驗證假設；不將相關性宣稱為因果，不因少數獲利交易宣稱策略成功。\n"
+    "8. 記錄策略研究想法用 prepare_strategy_note / prepare_strategy_update；查詢過去研究想法用 query_strategy_notes / get_strategy_note_detail（查無紀錄不得捏造）。FVG 指 Fair Value Gap。\n"
+    "9. 行情與回測用 list_ohlcv_datasets、run_fvg_research、run_fvg_backtest、query_backtest_runs；缺少行情資料須明確告知，不得捏造回測結果。本系統不提供即時買賣建議或自動下單。"
 )
 
 
@@ -270,6 +229,7 @@ def execute_agent(
     all_tool_names: list[str] = []
     created_drafts: list[dict[str, Any]] = []
     verified_diagnosis_md: str | None = None
+    verified_market_mds: list[str] = []
     confirmed_set = confirmed_tools or set()
 
     TOOL_STATUS_LABELS = {
@@ -285,6 +245,10 @@ def execute_agent(
         "prepare_strategy_update": "正在整理策略更新草稿...",
         "query_strategy_notes": "正在查詢策略知識庫...",
         "get_strategy_note_detail": "正在讀取策略研究內容...",
+        "list_ohlcv_datasets": "正在查詢 OHLCV 行情資料...",
+        "run_fvg_research": "正在執行 FVG 型態統計研究...",
+        "run_fvg_backtest": "正在執行 FVG 策略回測...",
+        "query_backtest_runs": "正在查詢歷史回測紀錄...",
     }
 
     def _emit_status(msg: str) -> None:
@@ -318,6 +282,14 @@ def execute_agent(
             ):
                 answer = f"{verified_diagnosis_md}\n\n---\n\n{answer}"
                 message["content"] = answer
+            if verified_market_mds:
+                prefix_parts = [
+                    md for md in verified_market_mds
+                    if md.splitlines()[0] not in answer
+                ]
+                if prefix_parts:
+                    answer = "\n\n".join(prefix_parts) + f"\n\n---\n\n{answer}"
+                    message["content"] = answer
 
             run_result = AgentRunResult(
                 answer=answer,
@@ -375,10 +347,15 @@ def execute_agent(
                     verified_diagnosis_md = str(
                         observation["verified_summary_markdown"]
                     )
+                if isinstance(observation, dict):
+                    for md_key in ("verified_research_markdown", "verified_backtest_markdown"):
+                        if observation.get(md_key):
+                            verified_market_mds.append(str(observation[md_key]))
             except (
                 ValueError,
                 TypeError,
                 KeyError,
+                sqlite3.Error,
                 ConfirmationRequiredError,
                 json.JSONDecodeError,
             ) as error:

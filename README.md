@@ -1,4 +1,4 @@
-﻿# TradeLab AI Agent v0.4.0-m4
+﻿# TradeLab AI Agent v0.4.0-m5
 
 TradeLab 是個人化 AI 交易研究助理，使用本機 Ollama 與 Qwen3 8B 模型理解自然語言問題，透過 Tool Calling 自主選擇 Python 工具，結合 SQLite 持久化記憶、聊天式交易日誌、客觀績效分析與主客觀個人化診斷，協助交易者整理紀錄與發現行為模式。
 
@@ -6,8 +6,9 @@ TradeLab 是個人化 AI 交易研究助理，使用本機 Ollama 與 Qwen3 8B �
 
 > **安全性提醒**：本系統定位為本機單人研究工具，預設僅綁定 `127.0.0.1:8000` 並啟用寫入請求本機 Origin 檢查，**請勿直接暴露至公開網路**。
 
-## 目前功能（v0.4.0-m4）
+## 目前功能（v0.4.0-m5）
 
+- **OHLCV 歷史行情管理與回測實驗室**：支援 `1m`~`1d` CSV 匯入預覽/驗證/防重複/缺口偵測、可擴充市場型態偵測（Fair Value Gap 三根 K 線定義）、FVG 統計研究（觸及率/50%/完全回補率/截尾處理/參考 MFE-MAE）、本地 SVG K 線圖與 FVG 區間標記，以及無前視偏差之可設定規則回測引擎（獨立於真實交易紀錄）。
 - **交易研究總覽 Dashboard**：直接由後端計算之績效指標卡、5 張本地化 SVG 圖表（累積淨損益、回撤、商品比較、多空方向、進場小時）、日誌行為摘要與策略研究摘要，無外部 CDN 依賴。
 - **個人策略知識庫**：支援策略/研究想法/假設/發現之結構化保存、狀態管理（待整理、待驗證、研究中、已完成研究、暫停或封存）、關鍵字與標籤搜尋、聊天草稿確認與防捏造查詢。
 - **三欄式深色 Web 工作空間**：FastAPI + Uvicorn + 本地化 HTML/CSS/Vanilla JS（無外部 CDN 依賴）。
@@ -55,7 +56,7 @@ Invoke-RestMethod "$OllamaUrl/api/tags"
 ## 2. 建立 Podman Image
 
 ```powershell
-podman build -t tradelab:v0.4.0-m4 -f Containerfile .
+podman build -t tradelab:v0.4.0-m5 -f Containerfile .
 ```
 
 ## 3. 啟動 Web UI（預設模式）
@@ -80,7 +81,7 @@ podman run --rm -it `
   -e "OLLAMA_BASE_URL=$OllamaUrl" `
   -e TRADELAB_DB_PATH=/app/data/tradelab.db `
   -v "${PWD}\data:/app/data:rw" `
-  tradelab:v0.4.0-m4
+  tradelab:v0.4.0-m5
 ```
 
 啟動後於瀏覽器開啟：`http://127.0.0.1:8000`
@@ -92,7 +93,7 @@ podman run --rm -it `
   -e "OLLAMA_BASE_URL=$OllamaUrl" `
   -e TRADELAB_DB_PATH=/app/data/experiment.db `
   -v "${PWD}\data:/app/data:ro" `
-  tradelab:v0.4.0-m4 `
+  tradelab:v0.4.0-m5 `
   python -m app.main
 ```
 
@@ -104,11 +105,11 @@ podman run --rm -it `
 podman run --rm `
   -v "${PWD}\tests:/app/tests:ro" `
   -v "${PWD}\data:/app/data:ro" `
-  tradelab:v0.4.0-m4 `
+  tradelab:v0.4.0-m5 `
   python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-預期輸出：`Ran 30 tests ... OK`
+預期輸出：`Ran 35 tests ... OK`
 
 ### 真實 Qwen3 8B 12 題 Benchmark 回歸測試
 
@@ -118,8 +119,8 @@ podman run --rm `
   -e TRADELAB_DB_PATH=/app/data/experiment.db `
   -v "${PWD}\tests:/app/tests:rw" `
   -v "${PWD}\data:/app/data:ro" `
-  tradelab:v0.4.0-m4 `
-  python -m tests.run_benchmark v0.4.0-m4-retest
+  tradelab:v0.4.0-m5 `
+  python -m tests.run_benchmark v0.4.0-m5-retest
 ```
 
 ## 5. 除錯方式
