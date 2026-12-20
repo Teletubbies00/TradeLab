@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TradeLab AI Agent — 交易研究工作空間</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="workspace">
+    <!-- 左側：功能導覽與對話管理 -->
+    <aside class="sidebar" aria-label="功能導覽與對話管理">
+      <div class="brand">
+        <div class="brand-logo">TL</div>
+        <div>
+          <div class="brand-title">TradeLab</div>
+          <div class="brand-sub">AI 交易研究助理</div>
+        </div>
+      </div>
+
+      <nav class="nav-menu">
+        <button class="nav-item" data-view="dashboard" id="nav-dashboard">
+          <span>總覽 Dashboard</span>
+        </button>
+        <button class="nav-item active" data-view="chat" id="nav-chat">
+          <span>AI 交易助理</span>
+        </button>
+        <button class="nav-item" data-view="trades" id="nav-trades">
+          <span>交易紀錄</span>
+        </button>
+        <button class="nav-item" data-view="journals" id="nav-journals">
+          <span>交易日誌</span>
+        </button>
+        <button class="nav-item" data-view="strategies" id="nav-strategies">
+          <span>策略研究</span>
+        </button>
+        <button class="nav-item" data-view="backtest" id="nav-backtest">
+          <span>回測實驗室</span>
+        </button>
+        <button class="nav-item" data-view="monitor" id="nav-monitor">
+          <span>市場監控</span>
+        </button>
+        <button class="nav-item" data-view="settings" id="nav-settings">
+          <span>系統設定</span>
+        </button>
+      </nav>
+
+      <div class="sessions-section">
+        <div class="sessions-header">
+          <span>歷史對話</span>
+          <button id="new-session-btn" class="btn btn-primary btn-xs" type="button">+ 新增</button>
+        </div>
+        <div id="session-list" class="session-list"></div>
+      </div>
+    </aside>
+
+    <!-- 中央：主要工作區 -->
+    <main class="main-area">
+      <!-- 頂部狀態列 -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="view-title">AI 交易助理</h1>
+          <span id="active-session-badge" class="pill pill-muted">載入中...</span>
+        </div>
+        <div class="topbar-right">
+          <span id="model-status-pill" class="pill pill-warn">檢查連線中...</span>
+          <button id="toggle-trace-btn" class="btn btn-ghost btn-sm" type="button">收合 Trace</button>
+        </div>
+      </header>
+
+      <!-- 視圖 0：總覽 Dashboard -->
+      <section id="view-dashboard" class="view">
+        <div class="card">
+          <div class="card-header">
+            <h2>交易研究總覽 Dashboard</h2>
+            <span id="dash-scope-badge" class="pill pill-muted">全部資料</span>
+          </div>
+          <div class="filter-bar">
+            <select id="dash-filter-symbol">
+              <option value="">全部商品</option>
+            </select>
+            <input type="date" id="dash-filter-date-from" title="起始出場日期" />
+            <input type="date" id="dash-filter-date-to" title="結束出場日期" />
+            <button id="dash-apply-btn" class="btn btn-secondary btn-sm" type="button">套用篩選</button>
+            <button id="dash-reset-btn" class="btn btn-ghost btn-sm" type="button">重設</button>
+          </div>
+          <div id="dash-kpis" class="perf-summary-grid"></div>
+          <div id="dash-trade-notes" class="help-text"></div>
+        </div>
+
+        <div class="dash-charts-grid">
+          <div class="card">
+            <div class="card-header"><h2>累積淨損益曲線</h2></div>
+            <div id="chart-equity" class="chart-box"></div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h2>已實現回撤曲線</h2></div>
+            <div id="chart-drawdown" class="chart-box"></div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h2>商品績效比較</h2></div>
+            <div id="chart-by-symbol" class="chart-box"></div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h2>多空方向績效比較</h2></div>
+            <div id="chart-by-side" class="chart-box"></div>
+          </div>
+          <div class="card dash-span-2">
+            <div class="card-header"><h2>進場小時績效比較</h2></div>
+            <div id="chart-by-hour" class="chart-box"></div>
+          </div>
+        </div>
+
+        <div class="dash-charts-grid">
+          <div class="card">
+            <div class="card-header"><h2>交易行為摘要（主觀日誌）</h2></div>
+            <div id="dash-behavior-summary"></div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h2>策略研究摘要（知識庫）</h2></div>
+            <div id="dash-strategy-summary"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 視圖 1：AI 交易助理 -->
+      <section id="view-chat" class="view active">
+        <div id="chat-messages" class="chat-messages"></div>
+
+        <div id="pending-drafts-container" class="drafts-container hidden"></div>
+
+        <div id="chat-error-banner" class="error-banner hidden">
+          <span id="chat-error-text"></span>
+          <button id="chat-retry-btn" class="btn btn-xs btn-secondary" type="button">重試</button>
+        </div>
+
+        <div class="chat-composer">
+          <textarea
+            id="chat-input"
+            rows="2"
+            placeholder="輸入交易問題（Enter 傳送，Shift+Enter 換行）..."
+          ></textarea>
+          <div class="composer-actions">
+            <span id="chat-status-hint" class="status-hint">就緒</span>
+            <button id="send-btn" class="btn btn-primary" type="button">傳送</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 視圖 2：交易紀錄管理 -->
+      <section id="view-trades" class="view">
+        <div class="card">
+          <div class="card-header">
+            <h2>CSV 交易資料匯入</h2>
+            <a href="/api/trades/sample" class="btn btn-ghost btn-sm" download="sample_trades.csv">下載合成範例 CSV</a>
+          </div>
+          <p class="help-text">
+            必要欄位：<code>symbol, side, entry_time, exit_time, quantity, entry_price, exit_price, net_pnl</code>（<code>notes</code> 為選填）。系統保留 SHA-256 重複交易檢查，並沿用原始 <code>net_pnl</code> 數值。
+          </p>
+          <div class="import-controls">
+            <input type="file" id="csv-file-input" accept=".csv,text/csv" />
+            <button id="preview-csv-btn" class="btn btn-secondary" type="button">預覽驗證</button>
+            <button id="confirm-import-btn" class="btn btn-primary hidden" type="button">確認匯入資料庫</button>
+          </div>
+          <div id="import-feedback" class="feedback-box hidden"></div>
+          <div id="import-preview-container" class="preview-table-wrap hidden"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>已儲存交易紀錄</h2>
+            <span id="trades-total-badge" class="pill pill-muted">0 筆</span>
+          </div>
+          <div id="trades-perf-summary" class="perf-summary-grid"></div>
+          <div class="filter-bar">
+            <select id="filter-symbol">
+              <option value="">全部商品</option>
+            </select>
+            <select id="filter-side">
+              <option value="">全部方向</option>
+              <option value="LONG">LONG</option>
+              <option value="SHORT">SHORT</option>
+            </select>
+            <input type="date" id="filter-date-from" title="起始出場日期" />
+            <input type="date" id="filter-date-to" title="結束出場日期" />
+            <select id="sort-by">
+              <option value="exit_time">依出場時間</option>
+              <option value="net_pnl">依淨損益</option>
+              <option value="symbol">依商品代碼</option>
+              <option value="quantity">依數量</option>
+            </select>
+            <select id="sort-dir">
+              <option value="desc">降冪</option>
+              <option value="asc">升冪</option>
+            </select>
+            <button id="apply-filters-btn" class="btn btn-secondary btn-sm" type="button">查詢</button>
+            <button id="reset-filters-btn" class="btn btn-ghost btn-sm" type="button">重設</button>
+          </div>
+
+          <div id="trades-table-container" class="table-wrap"></div>
+
+          <div class="pagination-bar">
+            <button id="prev-page-btn" class="btn btn-ghost btn-sm" type="button">上一頁</button>
+            <span id="page-info" class="status-hint">第 1 / 1 頁</span>
+            <button id="next-page-btn" class="btn btn-ghost btn-sm" type="button">下一頁</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 視圖 2.5：交易日誌 -->
+      <section id="view-journals" class="view">
+        <div class="card">
+          <div class="card-header">
+            <h2>交易日誌管理</h2>
+            <div class="topbar-right">
+              <span id="journals-total-badge" class="pill pill-muted">0 篇</span>
+              <button id="new-journal-btn" class="btn btn-primary btn-sm" type="button">+ 手動新增日誌</button>
+            </div>
+          </div>
+          <div class="filter-bar">
+            <input type="text" id="j-filter-symbol" placeholder="商品 (如 MNQ)" class="input-sm" />
+            <select id="j-filter-type">
+              <option value="">全部類型</option>
+              <option value="single_trade">單筆交易</option>
+              <option value="daily">每日日誌</option>
+              <option value="reflection">自由反思</option>
+            </select>
+            <select id="j-filter-rules">
+              <option value="">規則狀態(全部)</option>
+              <option value="yes">有遵守</option>
+              <option value="no">未遵守</option>
+              <option value="unknown">未知</option>
+            </select>
+            <input type="text" id="j-filter-strategy" placeholder="策略關鍵字" class="input-sm" />
+            <input type="text" id="j-filter-tag" placeholder="標籤關鍵字" class="input-sm" />
+            <input type="date" id="j-filter-date-from" title="起始日期" />
+            <input type="date" id="j-filter-date-to" title="結束日期" />
+            <button id="j-apply-filters-btn" class="btn btn-secondary btn-sm" type="button">查詢</button>
+            <button id="j-reset-filters-btn" class="btn btn-ghost btn-sm" type="button">重設</button>
+          </div>
+          <div id="journals-list-container" class="journals-list"></div>
+        </div>
+      </section>
+
+      <!-- 視圖 2.6：策略研究知識庫 -->
+      <section id="view-strategies" class="view">
+        <div class="card">
+          <div class="card-header">
+            <h2>個人策略與研究知識庫</h2>
+            <div class="topbar-right">
+              <span id="strategies-total-badge" class="pill pill-muted">0 筆</span>
+              <button id="new-strategy-btn" class="btn btn-primary btn-sm" type="button">+ 手動新增研究</button>
+            </div>
+          </div>
+          <div class="filter-bar">
+            <input type="text" id="s-filter-keyword" placeholder="關鍵字搜尋" class="input-sm" />
+            <input type="text" id="s-filter-symbol" placeholder="商品 (如 MNQ)" class="input-sm" />
+            <select id="s-filter-type">
+              <option value="">全部類型</option>
+              <option value="strategy">策略</option>
+              <option value="idea">研究想法</option>
+              <option value="hypothesis">研究假設</option>
+              <option value="finding">研究發現</option>
+            </select>
+            <select id="s-filter-status">
+              <option value="">全部狀態</option>
+              <option value="draft">待整理</option>
+              <option value="pending_validation">待驗證</option>
+              <option value="researching">研究中</option>
+              <option value="completed">已完成研究</option>
+              <option value="archived">暫停或封存</option>
+            </select>
+            <input type="text" id="s-filter-tag" placeholder="標籤" class="input-sm" />
+            <button id="s-apply-filters-btn" class="btn btn-secondary btn-sm" type="button">查詢</button>
+            <button id="s-reset-filters-btn" class="btn btn-ghost btn-sm" type="button">重設</button>
+          </div>
+          <div id="strategies-list-container" class="journals-list"></div>
+        </div>
+      </section>
+
+      <!-- 視圖 2.7：回測實驗室（M5：行情管理、FVG 型態研究、策略回測） -->
+      <section id="view-backtest" class="view">
+        <div class="subtabs">
+          <button type="button" class="btn btn-secondary btn-sm subtab-btn active" data-tab="ohlcv">行情資料管理</button>
+          <button type="button" class="btn btn-ghost btn-sm subtab-btn" data-tab="fvg-research">FVG 型態研究與 K 線圖</button>
+          <button type="button" class="btn btn-ghost btn-sm subtab-btn" data-tab="fvg-backtest">策略回測</button>
+        </div>
+
+        <!-- Tab 1: OHLCV 行情管理 -->
+        <div id="bt-tab-ohlcv" class="bt-tab active">
+          <div class="card">
+            <div class="card-header">
+              <h2>OHLCV 歷史行情匯入</h2>
+              <a href="/api/ohlcv/sample" class="btn btn-ghost btn-sm" download="synthetic_mnq_15m_ohlcv.csv">下載合成範例 OHLCV CSV</a>
+            </div>
+            <p class="help-text">
+              標準欄位：<code>timestamp, open, high, low, close, volume</code>（時間未提供時區時保留原始語義，系統不補造缺失行情）。範例檔為明確標示之合成資料，非真實市場行情。
+            </p>
+            <div class="form-grid">
+              <label>商品代碼 <input type="text" id="ohlcv-symbol" placeholder="如 MNQ" value="MNQ" /></label>
+              <label>時間週期
+                <select id="ohlcv-timeframe">
+                  <option value="1m">1m</option>
+                  <option value="5m">5m</option>
+                  <option value="15m" selected>15m</option>
+                  <option value="30m">30m</option>
+                  <option value="1h">1h</option>
+                  <option value="4h">4h</option>
+                  <option value="1d">1d</option>
+                </select>
+              </label>
+              <label>資料集名稱 <input type="text" id="ohlcv-name" placeholder="選填，例如 MNQ_15m_synth" /></label>
+              <label>備註 <input type="text" id="ohlcv-notes" placeholder="例如 synthetic test data" /></label>
+            </div>
+            <div class="import-controls">
+              <input type="file" id="ohlcv-file-input" accept=".csv,text/csv" />
+              <button type="button" id="ohlcv-preview-btn" class="btn btn-secondary btn-sm">預覽驗證</button>
+              <button type="button" id="ohlcv-import-btn" class="btn btn-primary btn-sm">匯入資料集</button>
+            </div>
+            <div id="ohlcv-feedback" class="feedback-box hidden"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>已匯入行情資料集</h2>
+              <span id="ohlcv-ds-count" class="pill pill-muted">0 個</span>
+            </div>
+            <div id="ohlcv-datasets-container" class="journals-list"></div>
+          </div>
+        </div>
+
+        <!-- Tab 2: FVG 型態研究 & K 線圖 -->
+        <div id="bt-tab-fvg-research" class="bt-tab">
+          <div class="card">
+            <div class="card-header">
+              <h2>FVG 型態統計研究與 K 線圖檢視</h2>
+            </div>
+            <div class="filter-bar">
+              <select id="fvg-res-dataset"></select>
+              <select id="fvg-res-direction">
+                <option value="ALL">雙向 (ALL)</option>
+                <option value="LONG">多頭 (Bullish)</option>
+                <option value="SHORT">空頭 (Bearish)</option>
+              </select>
+              <label>最小 FVG 大小 (點數)
+                <input type="number" id="fvg-res-min-size" value="0" min="0" step="0.25" class="input-sm" title="最小 FVG 大小 (點數)" placeholder="0" />
+              </label>
+              <label>觀察期限 (K 棒數)
+                <input type="number" id="fvg-res-lookahead" value="20" min="1" max="500" class="input-sm" title="觀察期限 (K 棒數)" placeholder="20" />
+              </label>
+              <input type="text" id="fvg-res-start" placeholder="起始時間 (選填)" class="input-sm" />
+              <input type="text" id="fvg-res-end" placeholder="結束時間 (選填)" class="input-sm" />
+              <button type="button" id="fvg-res-run-btn" class="btn btn-primary btn-sm">執行型態研究</button>
+            </div>
+            <div id="fvg-res-summary" class="perf-summary-grid"></div>
+            <div id="fvg-res-notes" class="help-text"></div>
+            <div id="fvg-kline-chart" class="chart-box"></div>
+          </div>
+        </div>
+
+        <!-- Tab 3: 策略回測 -->
+        <div id="bt-tab-fvg-backtest" class="bt-tab">
+          <div class="card">
+            <div class="card-header">
+              <h2>FVG 回踩策略回測設定</h2>
+            </div>
+            <p class="help-text">預設參數僅供研究測試，不代表已驗證有效策略；回測結果完全獨立於真實交易紀錄。</p>
+            <div class="form-grid">
+              <label>行情資料集 <select id="bt-dataset"></select></label>
+              <label>方向
+                <select id="bt-direction">
+                  <option value="ALL">雙向 (ALL)</option>
+                  <option value="LONG">僅做多 (LONG)</option>
+                  <option value="SHORT">僅做空 (SHORT)</option>
+                </select>
+              </label>
+              <label>進場模式
+                <select id="bt-entry-mode">
+                  <option value="limit_pullback">限價回踩成交（無負向滑價）</option>
+                  <option value="next_bar_open">FVG 成立後下一根開盤市價成交（不適用回踩位置）</option>
+                </select>
+              </label>
+              <label>回踩位置 <span id="bt-entry-level-hint" class="help-text" style="font-size:11px;"></span>
+                <select id="bt-entry-level">
+                  <option value="near">0% 回補（首次觸及 FVG：多頭上界 / 空頭下界）</option>
+                  <option value="mid_50" selected>50% 回補（FVG 中點）</option>
+                  <option value="far">100% 回補（FVG 遠端：多頭下界 / 空頭上界，Buffer=0 將因零風險跳過）</option>
+                </select>
+              </label>
+              <label>停利 R 倍數 <input type="number" id="bt-rr" value="2.0" step="0.5" min="0.5" /></label>
+              <label>掛單效期 (根) <input type="number" id="bt-expiry" value="10" min="1" /></label>
+              <label>最大持有 K 線 <input type="number" id="bt-max-hold" value="30" min="1" /></label>
+              <label>停損緩衝 Tick <input type="number" id="bt-sl-buf" value="0" min="0" /></label>
+              <label>Tick Size (選填) <input type="number" id="bt-tick-size" step="0.01" placeholder="如 0.25" /></label>
+              <label>Tick Value (選填) <input type="number" id="bt-tick-value" step="0.01" placeholder="如 0.5" /></label>
+              <label>單邊手續費 <input type="number" id="bt-fee" value="0" step="0.1" min="0" /></label>
+              <label>滑價 (Tick) <input type="number" id="bt-slippage" value="0" step="0.5" min="0" /></label>
+              <label>關聯策略研究 ID (選填) <input type="number" id="bt-strategy-id" min="1" placeholder="如 1" /></label>
+            </div>
+            <button type="button" id="bt-run-btn" class="btn btn-primary">執行回測</button>
+          </div>
+
+          <div id="bt-result-card" class="card hidden">
+            <div class="card-header">
+              <h2 id="bt-result-title">回測結果</h2>
+              <a id="bt-export-csv-link" class="btn btn-secondary btn-sm" href="#" download>匯出交易明細 CSV</a>
+            </div>
+            <div id="bt-kpis" class="perf-summary-grid"></div>
+            <div id="bt-limitations" class="help-text"></div>
+            <div class="dash-charts-grid">
+              <div id="bt-equity-chart" class="chart-box"></div>
+              <div id="bt-drawdown-chart" class="chart-box"></div>
+            </div>
+            <div id="bt-trades-table" class="table-wrap"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>歷史回測紀錄</h2>
+            </div>
+            <div id="bt-history-list" class="journals-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 視圖 M6：市場監控與 Telegram 通知 -->
+      <section id="view-monitor" class="view">
+        <div class="card">
+          <div class="card-header">
+            <h2>背景監控與 Telegram 通知狀態</h2>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" id="mon-refresh-btn" class="btn btn-secondary btn-sm">重新整理</button>
+              <button type="button" id="mon-worker-start-btn" class="btn btn-primary btn-sm">啟動背景監控</button>
+              <button type="button" id="mon-worker-stop-btn" class="btn btn-ghost btn-sm">停止背景監控</button>
+            </div>
+          </div>
+          <div id="mon-status-grid" class="perf-summary-grid"></div>
+          <div class="help-text" style="margin-top:8px;">
+            註：重啟容器時若 <code>TRADELAB_AUTO_START_MONITOR=true</code>（預設），背景監控會自動恢復；已啟用的外部/CSV 規則依輪詢間隔執行，歷史回放規則僅供手動逐步測試。通知僅代表型態成立，不構成交易建議。
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap;">
+            <input type="text" id="mon-test-msg" class="input-sm" style="flex:1;min-width:220px;" placeholder="選填：自訂測試通知內容" />
+            <label style="display:flex;align-items:center;gap:4px;font-size:12px;">
+              <input type="checkbox" id="mon-test-sim" /> 強制本地模擬
+            </label>
+            <button type="button" id="mon-test-alert-btn" class="btn btn-secondary btn-sm">發送測試通知</button>
+          </div>
+          <div id="mon-test-result" class="help-text" style="margin-top:6px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 id="mon-form-title">新增監控規則</h2>
+            <button type="button" id="mon-reset-form-btn" class="btn btn-ghost btn-sm hidden">取消編輯</button>
+          </div>
+          <input type="hidden" id="mon-edit-id" value="" />
+          <div class="form-grid">
+            <label>規則名稱 <input type="text" id="mon-name" placeholder="例：MNQ 15m 多頭 FVG" /></label>
+            <label>商品代碼 <input type="text" id="mon-symbol" placeholder="例：MNQ 或 NQ=F" /></label>
+            <label>時間週期
+              <select id="mon-timeframe">
+                <option value="1m">1m</option>
+                <option value="5m">5m</option>
+                <option value="15m" selected>15m</option>
+                <option value="30m">30m</option>
+                <option value="1h">1h</option>
+                <option value="4h">4h</option>
+                <option value="1d">1d</option>
+              </select>
+            </label>
+            <label>行情來源
+              <select id="mon-feed-type">
+                <option value="replay">歷史回放 (ReplayFeed)</option>
+                <option value="polling_csv">CSV 輪詢 (PollingCsvFeed)</option>
+                <option value="yahoo_finance">Yahoo Finance (延遲公開行情)</option>
+              </select>
+            </label>
+            <label>來源識別 (Dataset ID / CSV 路徑 / Yahoo 代碼)
+              <input type="text" id="mon-source-ref" placeholder="回放填 Dataset ID；CSV 填路徑；Yahoo 留空或填 NQ=F" />
+            </label>
+            <label>FVG 方向
+              <select id="mon-direction">
+                <option value="ALL">雙向 (ALL)</option>
+                <option value="LONG">多頭 (Bullish)</option>
+                <option value="SHORT">空頭 (Bearish)</option>
+              </select>
+            </label>
+            <label>最小 FVG 大小 <input type="number" id="mon-min-size" value="0" min="0" step="0.25" /></label>
+            <label>輪詢間隔 (秒) <input type="number" id="mon-interval" value="60" min="5" /></label>
+            <label>通知方式
+              <select id="mon-channel">
+                <option value="telegram">Telegram（未設定時自動模擬）</option>
+                <option value="simulated">僅本地模擬通知</option>
+              </select>
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;margin-top:18px;">
+              <input type="checkbox" id="mon-enabled" checked /> 自動監控開啟（背景 Worker 定期輪詢；關閉後仍可手動掃描）
+            </label>
+          </div>
+          <div style="margin-top:10px;display:flex;gap:8px;align-items:center;">
+            <button type="button" id="mon-save-btn" class="btn btn-primary btn-sm">儲存監控規則</button>
+            <span id="mon-form-msg" class="help-text"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>監控規則列表</h2>
+          </div>
+          <div id="mon-rules-list" class="journals-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>通知歷史紀錄</h2>
+          </div>
+          <div id="mon-alerts-list" class="journals-list"></div>
+        </div>
+      </section>
+
+      <!-- 視圖 3：系統設定與狀態 -->
+      <section id="view-settings" class="view">
+        <div class="card">
+          <div class="card-header">
+            <h2>系統運作狀態</h2>
+            <button id="refresh-status-btn" class="btn btn-secondary btn-sm" type="button">重新檢查</button>
+          </div>
+          <div id="system-status-grid" class="status-grid"></div>
+          <div id="system-error-box" class="error-banner hidden"></div>
+          <p class="help-text">
+            安全提醒：TradeLab 定位為本機單人研究工具，僅限於 <code>127.0.0.1</code> 本機存取，請勿直接暴露於公開網路。
+          </p>
+        </div>
+      </section>
+
+      <!-- 視圖 4：尚未開放功能提示 -->
+      <section id="view-coming-soon" class="view">
+        <div class="card empty-state-card">
+          <h2 id="coming-soon-title">功能尚未開放</h2>
+          <p id="coming-soon-desc" class="help-text">此模組將於後續里程碑實作，目前僅預留導覽入口。</p>
+        </div>
+      </section>
+    </main>
+
+    <!-- 右側：Agent Trace 面板 -->
+    <aside id="trace-panel" class="trace-panel" aria-label="Agent 執行追蹤">
+      <div class="trace-header">
+        <h2>Agent Trace</h2>
+        <span id="trace-meta" class="pill pill-muted">尚無執行紀錄</span>
+      </div>
+      <div id="trace-content" class="trace-content">
+        <div class="empty-hint">傳送問題或點選任意 Agent 回覆，即可檢視對應的工具呼叫與執行追蹤。</div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 刪除確認 Modal -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <h3 id="modal-title">確認操作</h3>
+      <p id="modal-message"></p>
+      <div class="modal-actions">
+        <button id="modal-cancel-btn" class="btn btn-ghost" type="button">取消</button>
+        <button id="modal-confirm-btn" class="btn btn-danger" type="button">確認刪除</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 重新命名 Modal -->
+  <div id="rename-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <h3>重新命名對話</h3>
+      <input type="text" id="rename-input" class="modal-input" maxlength="100" />
+      <div class="modal-actions">
+        <button id="rename-cancel-btn" class="btn btn-ghost" type="button">取消</button>
+        <button id="rename-confirm-btn" class="btn btn-primary" type="button">儲存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 編輯/新增日誌 Modal -->
+  <div id="journal-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-box modal-lg">
+      <h3 id="journal-modal-title">新增交易日誌</h3>
+      <div class="form-grid">
+        <label>類型
+          <select id="jm-type">
+            <option value="single_trade">單筆交易</option>
+            <option value="daily">每日日誌</option>
+            <option value="reflection">自由反思</option>
+          </select>
+        </label>
+        <label>日期 <input type="date" id="jm-date" /></label>
+        <label>標題 <input type="text" id="jm-title" placeholder="選填" /></label>
+        <label>商品 <input type="text" id="jm-symbol" placeholder="如 MNQ" /></label>
+        <label>策略名稱 <input type="text" id="jm-strategy" placeholder="如 FVG" /></label>
+        <label>情緒狀態 <input type="text" id="jm-emotion" placeholder="如 冷靜 / 急躁" /></label>
+        <label>遵守規則
+          <select id="jm-rules">
+            <option value="unknown">未知</option>
+            <option value="yes">有遵守</option>
+            <option value="no">未遵守</option>
+          </select>
+        </label>
+        <label>錯誤 (逗號分隔) <input type="text" id="jm-mistakes" placeholder="提早進場, 報復性交易" /></label>
+        <label>標籤 (逗號分隔) <input type="text" id="jm-tags" placeholder="FVG, 紀律" /></label>
+        <label>關聯交易 ID (逗號分隔) <input type="text" id="jm-trade-ids" placeholder="例如 1, 2" /></label>
+      </div>
+      <label class="full-label">原始敘述（必填）
+        <textarea id="jm-raw-text" rows="3"></textarea>
+      </label>
+      <div class="form-grid">
+        <label>AI 整理摘要 <input type="text" id="jm-summary" placeholder="選填" /></label>
+        <label>進場理由 <input type="text" id="jm-entry-reason" placeholder="選填" /></label>
+        <label>出場理由 <input type="text" id="jm-exit-reason" placeholder="選填" /></label>
+      </div>
+      <label class="full-label">反思與改善方向
+        <textarea id="jm-reflection" rows="2"></textarea>
+      </label>
+      <div id="jm-error" class="error-banner hidden"></div>
+      <div class="modal-actions">
+        <button id="jm-cancel-btn" class="btn btn-ghost" type="button">取消</button>
+        <button id="jm-save-btn" class="btn btn-primary" type="button">儲存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 新增/編輯策略研究 Modal -->
+  <div id="strategy-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-box modal-lg">
+      <h3 id="strategy-modal-title">新增策略研究紀錄</h3>
+      <div class="form-grid">
+        <label>紀錄類型
+          <select id="sm-type">
+            <option value="idea">研究想法</option>
+            <option value="strategy">策略</option>
+            <option value="hypothesis">研究假設</option>
+            <option value="finding">研究發現</option>
+          </select>
+        </label>
+        <label>研究狀態
+          <select id="sm-status">
+            <option value="draft">待整理</option>
+            <option value="pending_validation">待驗證</option>
+            <option value="researching">研究中</option>
+            <option value="completed">已完成研究</option>
+            <option value="archived">暫停或封存</option>
+          </select>
+        </label>
+        <label>標題 <input type="text" id="sm-title" placeholder="選填" /></label>
+        <label>適用商品 <input type="text" id="sm-symbol" placeholder="如 MNQ" /></label>
+        <label>策略名稱 <input type="text" id="sm-strategy" placeholder="如 FVG 回踩" /></label>
+        <label>標籤 (逗號分隔) <input type="text" id="sm-tags" placeholder="FVG, 市場結構" /></label>
+      </div>
+      <label class="full-label">使用者原始敘述（必填）
+        <textarea id="sm-raw-text" rows="3"></textarea>
+      </label>
+      <details class="draft-advanced">
+        <summary>進階研究與規則欄位（摘要、研究問題、規則、假設與驗證）</summary>
+        <div class="form-grid" style="margin-top: 8px;">
+          <label>AI 整理摘要 <input type="text" id="sm-summary" /></label>
+          <label>研究問題 <input type="text" id="sm-question" /></label>
+          <label>策略適用條件 <input type="text" id="sm-conditions" /></label>
+          <label>進場規則 <input type="text" id="sm-entry" /></label>
+          <label>出場規則 <input type="text" id="sm-exit" /></label>
+          <label>風險管理規則 <input type="text" id="sm-risk" /></label>
+          <label>待驗證假設 <input type="text" id="sm-hypothesis" /></label>
+          <label>驗證方式 <input type="text" id="sm-validation" /></label>
+          <label>研究結果 <input type="text" id="sm-result" /></label>
+          <label>證據限制 <input type="text" id="sm-limitations" /></label>
+          <label>證據來源 (逗號分隔) <input type="text" id="sm-sources" /></label>
+        </div>
+      </details>
+      <div id="sm-error" class="error-banner hidden"></div>
+      <div class="modal-actions" style="margin-top: 10px;">
+        <button id="sm-cancel-btn" class="btn btn-ghost" type="button">取消</button>
+        <button id="sm-save-btn" class="btn btn-primary" type="button">儲存</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

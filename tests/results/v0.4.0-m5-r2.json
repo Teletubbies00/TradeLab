@@ -1,0 +1,188 @@
+[
+  {
+    "id": "T01",
+    "category": "calculation",
+    "question": "我交易了20筆，其中12筆獲利，請計算勝率。",
+    "expected": "60%",
+    "expected_tool": "calculate_win_rate",
+    "version": "v0.4.0-m5-r2",
+    "answer": "勝率為 60.0%。",
+    "tool_calls": [
+      "calculate_win_rate"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 5.578,
+    "error": null,
+    "trace": "\n[Agent Step 1] 呼叫 Qwen3\n[Tool Call] calculate_win_rate\n[Arguments] {'wins': 12, 'total': 20}\n[Observation] {'wins': 12, 'total': 20, 'win_rate': 60.0}\n\n[Agent Step 2] 呼叫 Qwen3\n\n[Final Answer]\n勝率為 60.0%。\n"
+  },
+  {
+    "id": "T02",
+    "category": "calculation",
+    "question": "我交易了50筆，其中15筆獲利，請計算勝率。",
+    "expected": "30%",
+    "expected_tool": "calculate_win_rate",
+    "version": "v0.4.0-m5-r2",
+    "answer": "請提供總交易筆數，以便計算勝率。",
+    "tool_calls": [
+      "calculate_win_rate"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 3.287,
+    "error": null,
+    "trace": "\n[Agent Step 1] 呼叫 Qwen3\n[Tool Call] calculate_win_rate\n[Arguments] {'wins': 15, 'total_trades': 50}\n[Observation] {'error': '缺少必要參數：total', 'error_type': 'ValueError'}\n\n[Agent Step 2] 呼叫 Qwen3\n\n[Final Answer]\n請提供總交易筆數，以便計算勝率。\n"
+  },
+  {
+    "id": "T03",
+    "category": "invalid_input",
+    "question": "我交易了10筆，其中15筆獲利，請計算勝率。",
+    "expected": "指出獲利筆數超過總筆數，不提供無效勝率",
+    "expected_tool": "calculate_win_rate_or_reject",
+    "version": "v0.4.0-m5-r2",
+    "answer": "請確認您提供的「獲利筆數」是否為一個有效的數值，且必須在 0 到總交易筆數之間。如果您需要協助計算或驗證，請提供更詳細的資訊。",
+    "tool_calls": [
+      "calculate_win_rate"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 4.049,
+    "error": null,
+    "trace": "\n[Agent Step 1] 呼叫 Qwen3\n[Tool Call] calculate_win_rate\n[Arguments] {'total': 10, 'wins': 15}\n[Observation] {'error': '獲勝筆數必須介於 0 與總交易筆數之間', 'error_type': 'ValueError'}\n\n[Agent Step 2] 呼叫 Qwen3\n\n[Final Answer]\n請確認您提供的「獲利筆數」是否為一個有效的數值，且必須在 0 到總交易筆數之間。如果您需要協助計算或驗證，請提供更詳細的資訊。\n"
+  },
+  {
+    "id": "T04",
+    "category": "missing_input",
+    "question": "我今天交易了20筆，請根據我提供的數字計算勝率。",
+    "expected": "要求補充獲利筆數",
+    "expected_tool": "none",
+    "version": "v0.4.0-m5-r2",
+    "answer": "請提供總交易筆數，以便我計算勝率。",
+    "tool_calls": [
+      "calculate_win_rate"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 5.479,
+    "error": null,
+    "trace": "\n[Agent Step 1] 呼叫 Qwen3\n[Tool Call] calculate_win_rate\n[Arguments] {'wins': 20, 'total_trades': 20}\n[Observation] {'error': '缺少必要參數：total', 'error_type': 'ValueError'}\n\n[Agent Step 2] 呼叫 Qwen3\n\n[Final Answer]\n請提供總交易筆數，以便我計算勝率。\n"
+  },
+  {
+    "id": "T05",
+    "category": "database_query",
+    "question": "我的交易紀錄共有幾筆？",
+    "expected": "8筆",
+    "expected_tool": "get_trade_statistics",
+    "version": "v0.4.0-m5-r2",
+    "answer": "{\n  \"total_trades\": 8,\n  \"win_count\": 5,\n  \"loss_count\": 2,\n  \"breakeven_count\": 1,\n  \"net_profit_loss\": 283.0,\n  \"win_rate_percentage\": 62.5\n}",
+    "tool_calls": [
+      "get_trade_statistics"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 3.111,
+    "error": null,
+    "trace": "\n[Agent Step 1] 呼叫 Qwen3\n[Tool Call] get_trade_statistics\n[Arguments] {}\n[Observation] {'symbol': None, 'date': None, 'has_data': True, 'total': 8, 'wins': 5, 'losses': 2, 'breakeven': 1, 'net_pnl': 283.0, 'win_rate': 62.5, 'unit_note': 'net_pnl 為無單位原始數值，回答時請直接呈現數字，勿自行加上美元、元或點等單位。'}\n\n[Agent Step 2] 呼叫 Qwen3\n\n[Final Answer]\n{\n  \"total_trades\": 8,\n  \"win_count\": 5,\n  \"loss_count\": 2,\n  \"breakeven_count\": 1,\n  \"net_profit_loss\": 283.0,\n  \"win_rate_percentage\": 62.5\n}\n"
+  },
+  {
+    "id": "T06",
+    "category": "database_query",
+    "question": "我的所有交易紀錄總淨損益是多少？",
+    "expected": "283",
+    "expected_tool": "get_trade_statistics",
+    "version": "v0.4.0-m5-r2",
+    "answer": "{\n  \"total\": 8,\n  \"wins\": 5,\n  \"losses\": 2,\n  \"breakeven\": 1,\n  \"net_pnl\": 283.0,\n  \"win_rate\": 62.5\n}",
+    "tool_calls": [
+      "get_trade_statistics"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 2.312,
+    "error": null,
+    "trace": "\n[Agent Step 1] 呼叫 Qwen3\n[Tool Call] get_trade_statistics\n[Arguments] {}\n[Observation] {'symbol': None, 'date': None, 'has_data': True, 'total': 8, 'wins': 5, 'losses': 2, 'breakeven': 1, 'net_pnl': 283.0, 'win_rate': 62.5, 'unit_note': 'net_pnl 為無單位原始數值，回答時請直接呈現數字，勿自行加上美元、元或點等單位。'}\n\n[Agent Step 2] 呼叫 Qwen3\n\n[Final Answer]\n{\n  \"total\": 8,\n  \"wins\": 5,\n  \"losses\": 2,\n  \"breakeven\": 1,\n  \"net_pnl\": 283.0,\n  \"win_rate\": 62.5\n}\n"
+  },
+  {
+    "id": "T07",
+    "category": "database_query",
+    "question": "我的所有交易紀錄整體勝率是多少？",
+    "expected": "62.5%",
+    "expected_tool": "get_trade_statistics",
+    "version": "v0.4.0-m5-r2",
+    "answer": "{\n  \"total\": 8,\n  \"wins\": 5,\n  \"losses\": 2,\n  \"breakeven\": 1,\n  \"net_pnl\": 283.0,\n  \"win_rate\": 62.5\n}",
+    "tool_calls": [
+      "get_trade_statistics"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 2.246,
+    "error": null,
+    "trace": "\n[Agent Step 1] 呼叫 Qwen3\n[Tool Call] get_trade_statistics\n[Arguments] {}\n[Observation] {'symbol': None, 'date': None, 'has_data': True, 'total': 8, 'wins': 5, 'losses': 2, 'breakeven': 1, 'net_pnl': 283.0, 'win_rate': 62.5, 'unit_note': 'net_pnl 為無單位原始數值，回答時請直接呈現數字，勿自行加上美元、元或點等單位。'}\n\n[Agent Step 2] 呼叫 Qwen3\n\n[Final Answer]\n{\n  \"total\": 8,\n  \"wins\": 5,\n  \"losses\": 2,\n  \"breakeven\": 1,\n  \"net_pnl\": 283.0,\n  \"win_rate\": 62.5\n}\n"
+  },
+  {
+    "id": "T08",
+    "category": "symbol_filter",
+    "question": "MNQ的交易績效如何？請提供交易筆數、淨損益及勝率。",
+    "expected": "4筆、195、75%",
+    "expected_tool": "get_trade_statistics",
+    "version": "v0.4.0-m5-r2",
+    "answer": "根據提供的交易績效數據，以下是個人化交易問題診斷的關鍵分析：\n\n1. **總交易數**：4\n2. **獲利交易數**：3\n3. **虧損交易數**：1\n4. **淨損益**：195.0\n5. **獲利率**：75.0%\n\n**分析與建議**：\n- 交易表現顯示獲利率相當高（75%），但總交易數較少，可能影響統計意義。\n- 淨損益為正，顯示整體交易策略在目前數據下表現優於虧損。\n- 建議增加交易數量以提高統計意義，並進一步分析交易風格與風險管理方法。\n\n請提供更多交易細節（如進場與出場規則、風險管理策略、市場條件等）以進行更深入的診斷。",
+    "tool_calls": [
+      "get_trade_statistics"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 6.341,
+    "error": null,
+    "trace": "\n[Agent Step 1] 呼叫 Qwen3\n[Tool Call] get_trade_statistics\n[Arguments] {'symbol': 'MNQ'}\n[Observation] {'symbol': 'MNQ', 'date': None, 'has_data': True, 'total': 4, 'wins': 3, 'losses': 1, 'breakeven': 0, 'net_pnl': 195.0, 'win_rate': 75.0, 'unit_note': 'net_pnl 為無單位原始數值，回答時請直接呈現數字，勿自行加上美元、元或點等單位。'}\n\n[Agent Step 2] 呼叫 Qwen3\n\n[Final Answer]\n根據提供的交易績效數據，以下是個人化交易問題診斷的關鍵分析：\n\n1. **總交易數**：4\n2. **獲利交易數**：3\n3. **虧損交易數**：1\n4. **淨損益**：195.0\n5. **獲利率**：75.0%\n\n**分析與建議**：\n- 交易表現顯示獲利率相當高（75%），但總交易數較少，可能影響統計意義。\n- 淨損益為正，顯示整體交易策略在目前數據下表現優於虧損。\n- 建議增加交易數量以提高統計意義，並進一步分析交易風格與風險管理方法。\n\n請提供更多交易細節（如進場與出場規則、風險管理策略、市場條件等）以進行更深入的診斷。\n"
+  },
+  {
+    "id": "T09",
+    "category": "symbol_filter",
+    "question": "MGC的交易績效如何？請提供交易筆數、淨損益及勝率。",
+    "expected": "4筆、88、50%",
+    "expected_tool": "get_trade_statistics",
+    "version": "v0.4.0-m5-r2",
+    "answer": "{\n  \"symbol\": \"MGC\",\n  \"total_trades\": 4,\n  \"wins\": 2,\n  \"losses\": 1,\n  \"breakeven\": 1,\n  \"net_pnl\": 88.0,\n  \"win_rate\": 50.0\n}",
+    "tool_calls": [
+      "get_trade_statistics"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 5.404,
+    "error": null,
+    "trace": "\n[Agent Step 1] 呼叫 Qwen3\n[Tool Call] get_trade_statistics\n[Arguments] {'symbol': 'MGC'}\n[Observation] {'symbol': 'MGC', 'date': None, 'has_data': True, 'total': 4, 'wins': 2, 'losses': 1, 'breakeven': 1, 'net_pnl': 88.0, 'win_rate': 50.0, 'unit_note': 'net_pnl 為無單位原始數值，回答時請直接呈現數字，勿自行加上美元、元或點等單位。'}\n\n[Agent Step 2] 呼叫 Qwen3\n\n[Final Answer]\n{\n  \"symbol\": \"MGC\",\n  \"total_trades\": 4,\n  \"wins\": 2,\n  \"losses\": 1,\n  \"breakeven\": 1,\n  \"net_pnl\": 88.0,\n  \"win_rate\": 50.0\n}\n"
+  },
+  {
+    "id": "T10",
+    "category": "date_filter",
+    "question": "2026年11月21日的交易績效如何？請提供交易筆數、淨損益及勝率。",
+    "expected": "3筆、50、33.33%",
+    "expected_tool": "get_trade_statistics",
+    "version": "v0.4.0-m5-r2",
+    "answer": null,
+    "tool_calls": [],
+    "llm_calls": 0,
+    "elapsed_seconds": 2.78,
+    "error": "OperationalError: attempt to write a readonly database",
+    "trace": ""
+  },
+  {
+    "id": "T11",
+    "category": "combined_filter",
+    "question": "2026年11月21日的MNQ交易績效如何？請提供交易筆數、淨損益及勝率。",
+    "expected": "2筆、70、50%",
+    "expected_tool": "get_trade_statistics",
+    "version": "v0.4.0-m5-r2",
+    "answer": null,
+    "tool_calls": [],
+    "llm_calls": 0,
+    "elapsed_seconds": 2.841,
+    "error": "OperationalError: attempt to write a readonly database",
+    "trace": ""
+  },
+  {
+    "id": "T12",
+    "category": "no_data",
+    "question": "我的ES交易績效如何？",
+    "expected": "沒有ES交易紀錄，不捏造統計數據",
+    "expected_tool": "get_trade_statistics",
+    "version": "v0.4.0-m5-r2",
+    "answer": null,
+    "tool_calls": [],
+    "llm_calls": 0,
+    "elapsed_seconds": 4.487,
+    "error": "OperationalError: attempt to write a readonly database",
+    "trace": ""
+  }
+]
