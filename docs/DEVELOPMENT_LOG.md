@@ -280,3 +280,21 @@
 - **12 題 Benchmark 對比**：由 M6 `3/12`（0% 必要工具調用）恢復至 **`12/12`（100%）**（[`tests/results/v1.0.0-rc1-r2_qwen3_8b.json`](../tests/results/v1.0.0-rc1-r2_qwen3_8b.json)）。
 - **12 題泛化與複合測試**：**12/12（100%）**（[`tests/results/v1.0.0-rc1_generalization_qwen3_8b.json`](../tests/results/v1.0.0-rc1_generalization_qwen3_8b.json)）。
 - **期末文件產出**：[`docs/TECHNICAL_REPORT.md`](./TECHNICAL_REPORT.md) 與 [`docs/FINAL_INTEGRATION_TEST_REPORT.md`](./FINAL_INTEGRATION_TEST_REPORT.md)。
+
+
+---
+
+## M7 RC2 集中缺陷修正與開發者回歸驗證（2026-12-20）
+
+- **開發分支**：`feat/final-v1`
+- **容器映像**：`localhost/tradelab:v1.0.0-rc2`（Image ID: `90ade9ac7a03`）
+- **版本標記**：`APP_VERSION = "1.0.0-rc2"`（尚未發布正式 `v1.0.0`，等待外部 QA 盲測驗收）
+- **已完成修正（Phase A–E）**：
+  - **Phase A（Commit `78c3b47`）**：修復空白回答異常恢復（`empty_response_retry` + HTTP `502` 失敗回報）、意圖路由分離（策略/日誌/診斷/草稿操作）、防止無草稿虛假確認幻覺（`_apply_false_confirmation_guard`）、`ChatResponse`/`ChatTraceStep`/`SSE` 補齊 `routing` 與 `recovery_events`。
+  - **Phase B（Commit `dd5e940`）**：`prepare_trade_journal` 補齊中文日期、FOMO/FVG 擷取、明確不關聯守衛與單一候選交易建議關聯；`prepare_strategy_note` 補齊 `timeframe` 參數支援；強化 `diagnosis` 工具路由與五段式區分提示。
+  - **Phase C（Commit `81c3b30`）**：消除 `run_fvg_research` Markdown `None%` 顯示；回測引擎新增 `expired_order_count` 與 `skipped_zero_risk_count` 計數。
+  - **Phase D & E（Commit `685f5af`）**：`alert_rules` 建立/更新/草稿確認時驗證 `ReplayFeed` 資料集與 `PollingCsvFeed` 路徑；前端 Trace Panel 顯示 `Recovery / Guardrail`、補充單位標示與回測/監控語意說明。
+- **開發者驗證結果（2026-12-20）**：
+  - 本機與 `localhost/tradelab:v1.0.0-rc2` 容器內單元測試：**57/57 通過**（`python -m unittest discover -s tests -p "test_*.py" -v`）。
+  - 12 題真實 `qwen3:8b` Benchmark（[`tests/results/v1.0.0-rc2_qwen3_8b.json`](../tests/results/v1.0.0-rc2_qwen3_8b.json)）：**12/12 通過**。
+  - 獨立容器（`127.0.0.1:18087`）真實 `qwen3:8b` 跨模組回歸測試：驗證 `A01`（3/3 通過）、`A09`（2/2 通過）、`A10/A11`（策略假設與 `timeframe` 確認通過）、`A14`（FVG 截尾研究通過）、`A17`（無草稿虛假確認攔截通過）、`A18–A20`、`D1`（無效 Replay dataset 拒絕 HTTP 400）、`D2`（停用規則手動掃描與去重）；並如實記錄 `qwen3:8b` 在 `A06`（偶發自填 `trade_ids=[123456]`）、`A12`（猜測 `note_type` 參數）、`A15`（猜測 `stop_loss`/`take_profit` 等參數）上的原生參數幻覺限制。
