@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from app.database import append_message, get_session, get_session_messages
+from app.database import append_message, get_session, get_session_messages, open_connection
 from app.router import RouteDecision, route_intent
 from app.tools import (
     ConfirmationRequiredError,
@@ -77,6 +77,7 @@ class AgentRunResult:
     session_id: str | None = None
     drafts: list[dict[str, Any]] = field(default_factory=list)
     routing: dict[str, Any] | None = None
+    recovery_events: list[dict[str, Any]] = field(default_factory=list)
 
     def to_trace_dicts(self) -> list[dict[str, Any]]:
         return [asdict(step) for step in self.steps]
@@ -242,6 +243,69 @@ def _validate_and_sanitize_diagnosis_answer(
     return cleaned, False, []
 
 
+def _count_session_pending_drafts(
+    session_id: str | None,
+    db_path: str | Path | None = None,
+) -> dict[str, int]:
+    """Count pending drafts owned by the given session directly from SQLite."""
+    if not session_id:
+        return {"journal": 0, "strategy": 0, "alert": 0, "total": 0}
+    try:
+        with open_connection(db_path=db_path, readonly=True) as conn:
+            j_cnt = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM journal_drafts WHERE session_id = ? AND status = 'pending'",
+                    (session_id,),
+                ).fetchone()[0]
+            )
+            s_cnt = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM strategy_drafts WHERE session_id = ? AND status = 'pending'",
+                    (session_id,),
+                ).fetchone()[0]
+            )
+            a_cnt = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM alert_rule_drafts WHERE session_id = ? AND status = 'pending'",
+                    (session_id,),
+                ).fetchone()[0]
+            )
+            return {"journal": j_cnt, "strategy": s_cnt, "alert": a_cnt, "total": j_cnt + s_cnt + a_cnt}
+    except sqlite3.Error:
+        return {"journal": 0, "strategy": 0, "alert": 0, "total": 0}
+
+
+def _apply_false_confirmation_guard(
+    answer: str,
+    *,
+    intents: list[str],
+    created_drafts: list[dict[str, Any]],
+    session_id: str | None,
+    db_path: str | Path | None = None,
+) -> tuple[str, str | None]:
+    """Prevent Agent from claiming a draft was confirmed/saved without backend confirmation."""
+    claims_confirmed = bool(
+        re.search(
+            r"(已確認儲存|已完成確認|已正式儲存|已幫您確認|已成功寫入正式)",
+            answer,
+        )
+    )
+    if "draft_action" in intents or (claims_confirmed and not created_drafts):
+        pending = _count_session_pending_drafts(session_id, db_path=db_path)
+        if pending["total"] == 0:
+            return (
+                "目前此對話沒有任何待確認的草稿，因此無法進行確認儲存（資料庫未發生任何寫入或變更）。"
+                "請先描述您想建立的交易日誌、策略研究或監控規則，產生草稿卡片後再點擊介面上的「確認」按鈕。",
+                "no_pending_draft_false_confirm_blocked",
+            )
+        return (
+            f"目前此對話尚有 {pending['total']} 筆待確認草稿（日誌 {pending['journal']} / 策略 {pending['strategy']} / 監控 {pending['alert']}）。"
+            "為確保資料安全，對話文字無法直接完成寫入確認，請點擊介面上的草稿卡片「確認」按鈕以正式儲存。",
+            "pending_draft_requires_ui_confirm",
+        )
+    return answer, None
+
+
 def _persist_turn_messages(
     session_id: str,
     new_messages: list[dict[str, Any]],
@@ -346,6 +410,8 @@ def execute_agent(
     verified_market_mds: list[str] = []
     confirmed_set = confirmed_tools or set()
     executed_calls: dict[str, tuple[Any, str | None]] = {}
+    recovery_events: list[dict[str, Any]] = []
+    empty_retry_used = False
     force_final_answer = False
 
     TOOL_STATUS_LABELS = {
@@ -395,15 +461,69 @@ def execute_agent(
         )
 
         if not raw_tool_calls:
-            steps_trace.append(step_trace)
             answer = message.get("content", "") or ""
+            if not answer.strip():
+                if not empty_retry_used and step_index < active_max_steps:
+                    empty_retry_used = True
+                    recovery_events.append(
+                        {
+                            "step": step_index,
+                            "type": "empty_response_retry",
+                            "detail": "模型回傳空白內容，觸發一次恢復重試",
+                        }
+                    )
+                    steps_trace.append(step_trace)
+                    retry_hint = (
+                        "你剛才回傳了空白內容。請務必根據使用者問題呼叫適當工具，或給出明確的繁體中文回覆（不可回傳空白）。"
+                        if not all_tool_names
+                        else "你剛才回傳了空白內容。請直接根據既有工具觀察結果，用繁體中文整理重點回答使用者。"
+                    )
+                    messages.append({"role": "user", "content": retry_hint})
+                    _emit_status("模型回應空白，正在重試...")
+                    continue
+                if verified_diagnosis_md:
+                    answer = verified_diagnosis_md
+                    recovery_events.append(
+                        {
+                            "step": step_index,
+                            "type": "empty_response_fallback_to_verified_summary",
+                            "detail": "模型重試後仍為空白，改以確定性診斷摘要回覆",
+                        }
+                    )
+                elif verified_market_mds:
+                    answer = "\n\n".join(verified_market_mds)
+                    recovery_events.append(
+                        {
+                            "step": step_index,
+                            "type": "empty_response_fallback_to_verified_summary",
+                            "detail": "模型重試後仍為空白，改以確定性行情/回測摘要回覆",
+                        }
+                    )
+                else:
+                    recovery_events.append(
+                        {
+                            "step": step_index,
+                            "type": "empty_response_unrecoverable",
+                            "detail": "模型重試後仍回傳空白內容且無可用工具結果",
+                        }
+                    )
+                    steps_trace.append(step_trace)
+                    raise RuntimeError("LLM 回傳空白內容，無法產生有效回覆")
+
+            steps_trace.append(step_trace)
             if latest_diagnosis_obs is not None:
                 answer, guard_hit, guard_reasons = _validate_and_sanitize_diagnosis_answer(
                     answer, latest_diagnosis_obs
                 )
                 message["content"] = answer
-                if guard_hit and step_trace.routing is None:
-                    step_trace.routing = {"diagnosis_consistency_guard": guard_reasons}
+                if guard_hit:
+                    recovery_events.append(
+                        {
+                            "step": step_index,
+                            "type": "diagnosis_consistency_guard",
+                            "reasons": guard_reasons,
+                        }
+                    )
             elif (
                 verified_diagnosis_md
                 and "### 客觀交易統計摘要" not in answer
@@ -419,6 +539,23 @@ def execute_agent(
                     answer = "\n\n".join(prefix_parts) + f"\n\n---\n\n{answer}"
                     message["content"] = answer
 
+            answer, confirm_guard = _apply_false_confirmation_guard(
+                answer,
+                intents=route_decision.intents,
+                created_drafts=created_drafts,
+                session_id=session_id,
+                db_path=db_path,
+            )
+            if confirm_guard:
+                message["content"] = answer
+                recovery_events.append(
+                    {
+                        "step": step_index,
+                        "type": "false_confirmation_guard",
+                        "detail": confirm_guard,
+                    }
+                )
+
             run_result = AgentRunResult(
                 answer=answer,
                 steps=steps_trace,
@@ -429,6 +566,7 @@ def execute_agent(
                 session_id=session_id,
                 drafts=created_drafts,
                 routing=routing_dict,
+                recovery_events=recovery_events,
             )
             if session_id is not None:
                 _persist_turn_messages(

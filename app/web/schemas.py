@@ -53,6 +53,7 @@ class ChatTraceStep(BaseModel):
     step: int
     tool_calls: list[dict[str, Any]]
     assistant_content: str = ""
+    routing: dict[str, Any] | None = None
 
 
 class ChatResponse(BaseModel):
@@ -63,6 +64,8 @@ class ChatResponse(BaseModel):
     tool_calls: list[str]
     steps: list[ChatTraceStep]
     drafts: list[dict[str, Any]] = Field(default_factory=list)
+    routing: dict[str, Any] | None = None
+    recovery_events: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class JournalPayload(BaseModel):

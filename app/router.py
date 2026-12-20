@@ -48,6 +48,7 @@ INTENT_TOOLS: dict[str, list[str]] = {
         "prepare_alert_rule",
     ],
     "general_chat": [],
+    "draft_action": [],
     "uncertain_clarify": [
         "get_trade_statistics",
         "query_trade_journals",
@@ -112,17 +113,19 @@ _TRADE_STATS_RE = re.compile(
 )
 _DIAGNOSIS_RE = re.compile(
     r"(診斷|問題出在哪|為什麼虧|執行問題|策略問題|最常犯|常犯.*錯|規則.*績效|遵守.*未遵守|"
-    r"連續虧損後|行為分析|研究方向|值得.*研究|diagnos|mistake|discipline)",
+    r"連續虧損後|行為分析|研究方向|值得.*研究|紀律問題|改進方向|結合.*交易.*日誌|"
+    r"diagnos|mistake|discipline)",
     re.IGNORECASE,
 )
 _JOURNAL_RE = re.compile(
-    r"(日誌|日記|反思|檢討|記錄.*交易|記一篇|幫我記|寫一篇|報復性|情緒|fomo|"
-    r"提前進場|沒等.*訊號|沒有遵守|遵守.*規則|關聯.*交易|journal|reflection)",
+    r"(日誌|日記|反思|檢討|記錄.*(交易|反思|檢討|情緒)|寫一篇.*(日誌|反思|檢討)|"
+    r"報復性|情緒|fomo|提前進場|沒等.*訊號|沒有遵守|遵守.*規則|關聯.*交易|journal|reflection)",
     re.IGNORECASE,
 )
 _STRATEGY_RE = re.compile(
-    r"(策略知識庫|策略筆記|研究筆記|筆記|策略研究|研究想法|研究假設|研究紀錄|待驗證|知識庫|"
-    r"更新.*研究|之前關於|過去關於|之前寫過|過去寫過|找出.*研究|strategy\s*note|hypothesis|idea)",
+    r"(策略假設|尚未驗證.*(策略|假設)|策略知識庫|策略筆記|研究筆記|筆記|策略研究|研究想法|"
+    r"研究假設|研究紀錄|研究狀態|策略內容|待驗證|知識庫|更新.*研究|之前關於|過去關於|"
+    r"之前寫過|過去寫過|找出.*研究|strategy\s*note|hypothesis|idea)",
     re.IGNORECASE,
 )
 _MARKET_DATA_RE = re.compile(
@@ -130,12 +133,16 @@ _MARKET_DATA_RE = re.compile(
     re.IGNORECASE,
 )
 _FVG_RESEARCH_RE = re.compile(
-    r"(fvg|fair\s*value\s*gap).*(回補|觸及|統計|觀察期限|mfe|mae|fill|幾根|型態研究|型態統計)|"
-    r"(回補率|觸及率|型態研究|型態統計)",
+    r"(fvg|fair\s*value\s*gap).*(歷史回補|回補情況|回補率|觸及率|統計|觀察期限|mfe|mae|fill|幾根\s*k|型態研究|型態統計)|"
+    r"(回補率|觸及率|型態研究|型態統計|歷史回補)",
     re.IGNORECASE,
 )
 _BACKTEST_RE = re.compile(
-    r"(回測|backtest|停損|停利|\d+r\b|滑價|手續費|回踩進場|限價回踩|歷史回測|回測紀錄)",
+    r"(執行.*回測|幫我回測|回測.*策略|回測多頭|回測空頭|回測一下|歷史回測|回測紀錄|backtest)",
+    re.IGNORECASE,
+)
+_DRAFT_ACTION_RE = re.compile(
+    r"(把剛剛.*草稿.*(確認|儲存)|確認儲存.*草稿|儲存剛剛.*草稿|幫我確認.*草稿)",
     re.IGNORECASE,
 )
 _MONITOR_RE = re.compile(
@@ -183,6 +190,11 @@ def route_intent(
     if _GREETING_RE.match(text):
         matched_intents = ["general_chat"]
         reasons.append("一般問候或系統介紹對話")
+    elif _DRAFT_ACTION_RE.match(text) or (
+        ("草稿" in text) and any(k in text for k in ("確認", "儲存")) and len(text) <= 30
+    ):
+        matched_intents = ["draft_action"]
+        reasons.append("使用者要求確認或儲存草稿（須由後端狀態驗證與介面操作）")
     else:
         has_db_scope = bool(_DB_SCOPE_RE.search(text))
 
@@ -198,13 +210,21 @@ def route_intent(
             matched_intents.append("diagnosis")
             reasons.append("命中個人化交易問題診斷關鍵字")
 
-        if _JOURNAL_RE.search(text):
-            matched_intents.append("journal")
-            reasons.append("命中交易日誌記錄或查詢關鍵字")
-
         if _STRATEGY_RE.search(text):
             matched_intents.append("strategy")
             reasons.append("命中策略知識庫或研究假設關鍵字")
+
+        if _JOURNAL_RE.search(text):
+            # Do not misclassify "記錄一個策略假設" as trade journal
+            if not ("strategy" in matched_intents and "日誌" not in text and "反思" not in text):
+                matched_intents.append("journal")
+                reasons.append("命中交易日誌記錄或查詢關鍵字")
+
+        # If both trade_stats and journal/diagnosis signals appear together (e.g. "結合交易紀錄和交易日誌分析")
+        if "trade_stats" in matched_intents and "journal" in matched_intents and "diagnosis" not in matched_intents:
+            if not any(k in text for k in ("記錄一篇", "寫一篇", "幫我記")):
+                matched_intents.append("diagnosis")
+                reasons.append("同時涉及交易紀錄與日誌分析，納入個人化診斷工具")
 
         if _MARKET_DATA_RE.search(text):
             matched_intents.append("market_data")

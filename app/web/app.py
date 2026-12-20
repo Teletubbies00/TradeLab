@@ -371,7 +371,8 @@ def create_app() -> FastAPI:
                     detail=f"資料庫存取失敗：{err}",
                 )
             except RuntimeError as err:
-                raise HTTPException(status_code=500, detail=str(err))
+                code = 502 if "空白內容" in str(err) else 500
+                raise HTTPException(status_code=code, detail=str(err))
 
             elapsed = round(time.perf_counter() - start, 3)
 
@@ -390,6 +391,8 @@ def create_app() -> FastAPI:
                 tool_calls=result.tool_calls,
                 steps=result.to_trace_dicts(),
                 drafts=result.drafts,
+                routing=result.routing,
+                recovery_events=result.recovery_events,
             )
 
     @fastapi_app.post("/api/sessions/{session_id}/chat/stream")
@@ -470,6 +473,8 @@ def create_app() -> FastAPI:
                         "tool_calls": result.tool_calls,
                         "steps": result.to_trace_dicts(),
                         "drafts": result.drafts,
+                        "routing": result.routing,
+                        "recovery_events": result.recovery_events,
                     }
                     yield f"event: result\ndata: {json.dumps(res_payload, ensure_ascii=False)}\n\n"
                 except urllib.error.HTTPError as err:
