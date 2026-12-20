@@ -237,12 +237,82 @@ def _migration_005_message_feedback(
     """)
 
 
+def _migration_006_strategy_notes_and_drafts(
+    connection: sqlite3.Connection,
+) -> None:
+    """Create strategy_notes and strategy_drafts tables."""
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS strategy_notes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            note_type TEXT NOT NULL DEFAULT 'idea'
+                CHECK (note_type IN ('strategy', 'idea', 'hypothesis', 'finding')),
+            title TEXT NOT NULL,
+            symbol TEXT,
+            strategy_name TEXT,
+            raw_text TEXT NOT NULL,
+            summary TEXT DEFAULT '',
+            research_question TEXT,
+            market_conditions TEXT,
+            entry_rules TEXT,
+            exit_rules TEXT,
+            risk_rules TEXT,
+            hypothesis TEXT,
+            validation_method TEXT,
+            research_result TEXT,
+            evidence_limitations TEXT,
+            evidence_sources_json TEXT NOT NULL DEFAULT '[]',
+            backtest_ref_id INTEGER,
+            tags_json TEXT NOT NULL DEFAULT '[]',
+            status TEXT NOT NULL DEFAULT 'draft'
+                CHECK (status IN (
+                    'draft', 'pending_validation', 'researching',
+                    'completed', 'archived'
+                )),
+            source TEXT NOT NULL DEFAULT 'chat',
+            version INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS strategy_drafts (
+            id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            action_type TEXT NOT NULL DEFAULT 'create'
+                CHECK (action_type IN ('create', 'update')),
+            target_note_id INTEGER,
+            status TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'confirmed', 'cancelled')),
+            payload_json TEXT NOT NULL,
+            confirmed_note_id INTEGER,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE,
+            FOREIGN KEY (target_note_id) REFERENCES strategy_notes(id) ON DELETE CASCADE,
+            FOREIGN KEY (confirmed_note_id) REFERENCES strategy_notes(id) ON DELETE SET NULL
+        )
+    """)
+    connection.execute("""
+        CREATE INDEX IF NOT EXISTS idx_strategy_notes_status
+        ON strategy_notes(status)
+    """)
+    connection.execute("""
+        CREATE INDEX IF NOT EXISTS idx_strategy_notes_strategy
+        ON strategy_notes(strategy_name)
+    """)
+    connection.execute("""
+        CREATE INDEX IF NOT EXISTS idx_strategy_drafts_session
+        ON strategy_drafts(session_id, status)
+    """)
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "001_base_trades", _migration_001_base_trades),
     (2, "002_chat_memory", _migration_002_chat_memory),
     (3, "003_trade_import_keys_cascade", _migration_003_ensure_trade_import_keys_cascade),
     (4, "004_trade_journals_and_drafts", _migration_004_trade_journals_and_drafts),
     (5, "005_message_feedback", _migration_005_message_feedback),
+    (6, "006_strategy_notes_and_drafts", _migration_006_strategy_notes_and_drafts),
 ]
 
 

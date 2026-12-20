@@ -113,3 +113,47 @@ class SystemStatusResponse(BaseModel):
     trade_count: int
     session_count: int
     error: str | None = None
+
+
+class StrategyNotePayload(BaseModel):
+    note_type: str = Field(default="idea")
+    title: str | None = Field(default=None, max_length=200)
+    symbol: str | None = Field(default=None, max_length=32)
+    strategy_name: str | None = Field(default=None, max_length=100)
+    raw_text: str = Field(..., min_length=1, max_length=10000)
+    summary: str | None = Field(default="", max_length=2000)
+    research_question: str | None = Field(default=None, max_length=2000)
+    market_conditions: str | None = Field(default=None, max_length=2000)
+    entry_rules: str | None = Field(default=None, max_length=4000)
+    exit_rules: str | None = Field(default=None, max_length=4000)
+    risk_rules: str | None = Field(default=None, max_length=2000)
+    hypothesis: str | None = Field(default=None, max_length=2000)
+    validation_method: str | None = Field(default=None, max_length=2000)
+    research_result: str | None = Field(default=None, max_length=4000)
+    evidence_limitations: str | None = Field(default=None, max_length=2000)
+    evidence_sources: list[str] = Field(default_factory=list)
+    backtest_ref_id: int | None = None
+    tags: list[str] = Field(default_factory=list)
+    status: str = Field(default="draft")
+
+
+class StrategyNoteUpdatePayload(BaseModel):
+    note_type: str | None = None
+    title: str | None = Field(default=None, max_length=200)
+    symbol: str | None = Field(default=None, max_length=32)
+    strategy_name: str | None = Field(default=None, max_length=100)
+    raw_text: str | None = Field(default=None, max_length=10000)
+    summary: str | None = Field(default=None, max_length=2000)
+    research_question: str | None = Field(default=None, max_length=2000)
+    market_conditions: str | None = Field(default=None, max_length=2000)
+    entry_rules: str | None = Field(default=None, max_length=4000)
+    exit_rules: str | None = Field(default=None, max_length=4000)
+    risk_rules: str | None = Field(default=None, max_length=2000)
+    hypothesis: str | None = Field(default=None, max_length=2000)
+    validation_method: str | None = Field(default=None, max_length=2000)
+    research_result: str | None = Field(default=None,max_length=4000)
+    evidence_limitations: str | None = Field(default=None, max_length=2000)
+    evidence_sources: list[str] | None = None
+    backtest_ref_id: int | None = None
+    tags: list[str] | None = None
+    status: str | None = None

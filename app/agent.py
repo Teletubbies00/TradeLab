@@ -65,6 +65,11 @@ SYSTEM_PROMPT = (
     "3) 必須嚴格區分「日誌篇數」與「已關聯交易筆數」；若 can_compare_rule_compliance 為 false，必須明確說明目前無已關聯交易因此無法比較規則遵守績效，絕不可將未關聯日誌的交易歸類為未遵守規則；"
     "4) 必須明確區分「客觀統計事實」、「使用者自述行為」、「待驗證假設」與「資料不足無法判斷的問題」；"
     "5) 不得因少數交易均獲利就宣稱策略極為成功，不得過度稱讚，也不得將統計相關性宣稱為因果關係。"
+    "當使用者想記錄交易策略、研究想法、待驗證假設或補充研究結果時，"
+    "必須使用 prepare_strategy_note 或 prepare_strategy_update 建立待確認草稿（未回測驗證的假設 status 應設為 pending_validation，不得宣稱已有效）。"
+    "當使用者查詢過去保存的策略或研究想法時，必須呼叫 query_strategy_notes 或 get_strategy_note_detail，"
+    "若查無紀錄必須明確告知查無資料，不得憑記憶捏造不存在的研究紀錄。"
+    "名詞定義提醒：FVG 是指 Fair Value Gap，不得誤稱為 False Breakout。"
     "本系統不提供即時買賣建議或自動下單。"
 )
 
@@ -276,6 +281,10 @@ def execute_agent(
         "analyze_journal_behavior": "正在分析交易日誌...",
         "prepare_trade_journal": "正在整理交易日誌草稿...",
         "diagnose_trading_issues": "正在分析交易紀錄與日誌...",
+        "prepare_strategy_note": "正在整理策略研究草稿...",
+        "prepare_strategy_update": "正在整理策略更新草稿...",
+        "query_strategy_notes": "正在查詢策略知識庫...",
+        "get_strategy_note_detail": "正在讀取策略研究內容...",
     }
 
     def _emit_status(msg: str) -> None:

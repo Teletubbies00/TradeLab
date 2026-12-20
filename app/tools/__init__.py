@@ -11,6 +11,13 @@ from app.tools.journal_tools import (
     search_candidate_trades,
 )
 from app.tools.registry import ConfirmationRequiredError, ToolRegistry, ToolSpec
+from app.tools.strategy_tools import (
+    STRATEGY_TOOL_SPECS,
+    get_strategy_note_detail,
+    prepare_strategy_note,
+    prepare_strategy_update,
+    query_strategy_notes,
+)
 from app.tools.trade_tools import (
     TRADE_TOOL_SPECS,
     calculate_win_rate,
@@ -21,7 +28,12 @@ from app.tools.trade_tools import (
 def create_default_registry() -> ToolRegistry:
     """Create a ToolRegistry populated with all TradeLab tools."""
     registry = ToolRegistry()
-    for spec in [*TRADE_TOOL_SPECS, *JOURNAL_TOOL_SPECS, *ANALYTICS_TOOL_SPECS]:
+    for spec in [
+        *TRADE_TOOL_SPECS,
+        *JOURNAL_TOOL_SPECS,
+        *ANALYTICS_TOOL_SPECS,
+        *STRATEGY_TOOL_SPECS,
+    ]:
         registry.register(spec)
     return registry
 
@@ -35,8 +47,12 @@ __all__ = [
     "calculate_win_rate",
     "create_default_registry",
     "diagnose_trading_issues",
+    "get_strategy_note_detail",
     "get_trade_statistics",
+    "prepare_strategy_note",
+    "prepare_strategy_update",
     "prepare_trade_journal",
+    "query_strategy_notes",
     "query_trade_journals",
     "search_candidate_trades",
 ]

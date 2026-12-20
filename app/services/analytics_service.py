@@ -528,3 +528,93 @@ def build_diagnosis_context(
             "不得因少數交易獲利就宣稱策略極為成功；不提供即時買賣或自動下單建議。"
         ),
     }
+
+
+
+def get_dashboard_data(
+    *,
+    symbol: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Aggregate objective trade metrics, curves, journal behavior, and strategy summary for Dashboard."""
+    from app.services.strategy_service import get_strategy_summary
+
+    trades = _fetch_filtered_trades(
+        symbol=symbol,
+        date_from=date_from,
+        date_to=date_to,
+        db_path=db_path,
+    )
+    perf = get_performance_analysis(
+        symbol=symbol,
+        date_from=date_from,
+        date_to=date_to,
+        db_path=db_path,
+    )
+    behavior = analyze_journal_behavior(
+        symbol=symbol,
+        date_from=date_from,
+        date_to=date_to,
+        db_path=db_path,
+    )
+    strategy_summary = get_strategy_summary(symbol=symbol, db_path=db_path)
+
+    # Build equity & drawdown curves ordered deterministically by (exit_time, id)
+    ordered = sorted(trades, key=lambda t: (str(t["exit_time"]), int(t["id"])))
+    equity_curve: list[dict[str, Any]] = []
+    drawdown_curve: list[dict[str, Any]] = []
+    cum = 0.0
+    peak = 0.0
+    for idx, t in enumerate(ordered, start=1):
+        pnl = float(t["net_pnl"])
+        cum += pnl
+        if cum > peak:
+            peak = cum
+        dd = peak - cum
+        equity_curve.append(
+            {
+                "index": idx,
+                "trade_id": int(t["id"]),
+                "symbol": t["symbol"],
+                "exit_time": t["exit_time"],
+                "net_pnl": round(pnl, 2),
+                "cum_pnl": round(cum, 2),
+            }
+        )
+        drawdown_curve.append(
+            {
+                "index": idx,
+                "exit_time": t["exit_time"],
+                "drawdown": round(dd, 2),
+            }
+        )
+
+    # Available symbols from all trades for filter dropdown
+    initialize_database(db_path=db_path, quiet=True)
+    with open_connection(db_path=db_path) as connection:
+        sym_rows = connection.execute(
+            "SELECT DISTINCT symbol FROM trades ORDER BY symbol ASC"
+        ).fetchall()
+
+    return {
+        "filters": perf["filters"],
+        "available_symbols": [r["symbol"] for r in sym_rows],
+        "trade_summary": perf["overall"],
+        "by_symbol": perf["by_symbol"],
+        "by_side": perf["by_side"],
+        "by_entry_hour": perf["by_entry_hour"],
+        "equity_curve": equity_curve,
+        "drawdown_curve": drawdown_curve,
+        "behavior_summary": {
+            "total_journals": behavior["total_journals"],
+            "followed_rules_counts": behavior["followed_rules_counts"],
+            "linked_trades_count": behavior["rule_compliance_comparison"]["linked_trades_count"],
+            "journal_coverage_pct": behavior["rule_compliance_comparison"]["journal_coverage_pct"],
+            "top_mistakes": behavior["top_mistakes"],
+            "by_emotion": behavior["by_emotion"],
+            "note": "未關聯交易的日誌不納入客觀績效歸因。",
+        },
+        "strategy_summary": strategy_summary,
+    }

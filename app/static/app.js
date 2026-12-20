@@ -253,14 +253,18 @@
     } else {
       document.getElementById(`view-${viewName}`).classList.add("active");
       const titles = {
+        dashboard: "總覽 Dashboard",
         chat: "AI 交易助理",
         trades: "交易紀錄",
         journals: "交易日誌",
+        strategies: "策略研究",
         settings: "系統設定",
       };
       viewTitleEl.textContent = titles[viewName] || "TradeLab";
+      if (viewName === "dashboard") loadDashboard();
       if (viewName === "trades") loadTrades();
       if (viewName === "journals") loadJournals();
+      if (viewName === "strategies") loadStrategies();
       if (viewName === "settings") refreshSystemStatus();
     }
   }
@@ -407,7 +411,7 @@
 
     const data = await apiFetch(`/api/sessions/${sessionId}/messages`);
     renderMessages(data.messages || []);
-    renderPendingDrafts(data.pending_drafts || []);
+    renderPendingDrafts(data.pending_drafts || [], data.pending_strategy_drafts || []);
   }
 
   function downloadTextFile(filename, content) {
@@ -1057,13 +1061,16 @@
   });
 
   // ---- M3：日誌草稿確認卡片、績效摘要與交易日誌管理 ----
-  function renderPendingDrafts(drafts) {
+  function renderPendingDrafts(journalDrafts = [], strategyDrafts = []) {
     pendingDraftsEl.innerHTML = "";
-    if (!drafts || drafts.length === 0) {
+    const hasJournals = journalDrafts && journalDrafts.length > 0;
+    const hasStrategies = strategyDrafts && strategyDrafts.length > 0;
+    if (!hasJournals && !hasStrategies) {
       pendingDraftsEl.classList.add("hidden");
       return;
     }
     pendingDraftsEl.classList.remove("hidden");
+    const drafts = journalDrafts || [];
 
     drafts.forEach((item) => {
       const d = item.draft || {};
@@ -1197,6 +1204,132 @@
         try {
           await apiFetch(
             `/api/sessions/${state.activeSessionId}/drafts/${item.draft_id}/cancel`,
+            { method: "POST" }
+          );
+          await selectSession(state.activeSessionId);
+        } catch (err) {
+          chatErrorText.textContent = `取消草稿失敗：${err.message}`;
+          chatErrorBanner.classList.remove("hidden");
+          confirmBtn.disabled = false;
+          cancelBtn.disabled = false;
+        }
+      });
+
+      pendingDraftsEl.appendChild(card);
+    });
+
+    (strategyDrafts || []).forEach((item) => {
+      const d = item.draft || {};
+      const card = document.createElement("div");
+      card.className = "draft-card";
+      const isUpdate = item.action_type === "update";
+
+      card.innerHTML = `
+        <div class="draft-header">
+          <strong>${isUpdate ? `待確認策略更新草稿 (#${item.target_note_id})` : "待確認策略研究草稿"}</strong>
+          <span class="pill pill-warn">尚未寫入知識庫</span>
+        </div>
+        <div class="draft-grid">
+          <label>標題 <input type="text" class="sf-title" value="${escapeHtml(d.title || "")}" /></label>
+          <label>類型
+            <select class="sf-type">
+              <option value="idea" ${d.note_type === "idea" ? "selected" : ""}>研究想法</option>
+              <option value="strategy" ${d.note_type === "strategy" ? "selected" : ""}>策略</option>
+              <option value="hypothesis" ${d.note_type === "hypothesis" ? "selected" : ""}>研究假設</option>
+              <option value="finding" ${d.note_type === "finding" ? "selected" : ""}>研究發現</option>
+            </select>
+          </label>
+          <label>狀態
+            <select class="sf-status">
+              <option value="draft" ${d.status === "draft" ? "selected" : ""}>待整理</option>
+              <option value="pending_validation" ${d.status === "pending_validation" ? "selected" : ""}>待驗證</option>
+              <option value="researching" ${d.status === "researching" ? "selected" : ""}>研究中</option>
+              <option value="completed" ${d.status === "completed" ? "selected" : ""}>已完成研究</option>
+              <option value="archived" ${d.status === "archived" ? "selected" : ""}>暫停或封存</option>
+            </select>
+          </label>
+          <label>商品 <input type="text" class="sf-symbol" value="${escapeHtml(d.symbol || "")}" /></label>
+          <label>策略名稱 <input type="text" class="sf-strategy" value="${escapeHtml(d.strategy_name || "")}" /></label>
+          <label>標籤 (逗號分隔) <input type="text" class="sf-tags" value="${escapeHtml((d.tags || []).join(", "))}" /></label>
+        </div>
+        <label class="full-label">使用者原始敘述（完整保留）
+          <textarea class="sf-raw-text draft-raw-box" rows="2">${escapeHtml(d.raw_text || "")}</textarea>
+        </label>
+        <details class="draft-advanced">
+          <summary>展開進階欄位（摘要、假設、規則、研究結果與限制）</summary>
+          <div class="draft-grid" style="margin-top: 8px;">
+            <label>AI 整理摘要 <input type="text" class="sf-summary" value="${escapeHtml(d.summary || "")}" /></label>
+            <label>研究問題 <input type="text" class="sf-question" value="${escapeHtml(d.research_question || "")}" /></label>
+            <label>待驗證假設 <input type="text" class="sf-hypothesis" value="${escapeHtml(d.hypothesis || "")}" /></label>
+            <label>驗證方式 <input type="text" class="sf-validation" value="${escapeHtml(d.validation_method || "")}" /></label>
+            <label>適用條件 <input type="text" class="sf-conditions" value="${escapeHtml(d.market_conditions || "")}" /></label>
+            <label>進場規則 <input type="text" class="sf-entry" value="${escapeHtml(d.entry_rules || "")}" /></label>
+            <label>出場規則 <input type="text" class="sf-exit" value="${escapeHtml(d.exit_rules || "")}" /></label>
+            <label>風險規則 <input type="text" class="sf-risk" value="${escapeHtml(d.risk_rules || "")}" /></label>
+            <label>研究結果 <input type="text" class="sf-result" value="${escapeHtml(d.research_result || "")}" /></label>
+            <label>證據限制 <input type="text" class="sf-limitations" value="${escapeHtml(d.evidence_limitations || "")}" /></label>
+          </div>
+        </details>
+        <div class="draft-actions">
+          <button type="button" class="btn btn-ghost btn-sm sf-cancel-btn">取消草稿</button>
+          <button type="button" class="btn btn-primary btn-sm sf-confirm-btn">確認儲存研究</button>
+        </div>
+      `;
+
+      const confirmBtn = card.querySelector(".sf-confirm-btn");
+      const cancelBtn = card.querySelector(".sf-cancel-btn");
+
+      confirmBtn.addEventListener("click", async () => {
+        confirmBtn.disabled = true;
+        cancelBtn.disabled = true;
+        const splitList = (val) => val.split(",").map((s) => s.trim()).filter(Boolean);
+        const opt = (sel) => card.querySelector(sel).value.trim() || null;
+
+        const overrides = {
+          title: card.querySelector(".sf-title").value.trim(),
+          note_type: card.querySelector(".sf-type").value,
+          status: card.querySelector(".sf-status").value,
+          symbol: opt(".sf-symbol"),
+          strategy_name: opt(".sf-strategy"),
+          tags: splitList(card.querySelector(".sf-tags").value),
+          raw_text: card.querySelector(".sf-raw-text").value.trim(),
+          summary: card.querySelector(".sf-summary").value.trim(),
+          research_question: opt(".sf-question"),
+          hypothesis: opt(".sf-hypothesis"),
+          validation_method: opt(".sf-validation"),
+          market_conditions: opt(".sf-conditions"),
+          entry_rules: opt(".sf-entry"),
+          exit_rules: opt(".sf-exit"),
+          risk_rules: opt(".sf-risk"),
+          research_result: opt(".sf-result"),
+          evidence_limitations: opt(".sf-limitations"),
+        };
+
+        try {
+          const res = await apiFetch(
+            `/api/sessions/${state.activeSessionId}/strategy-drafts/${item.draft_id}/confirm`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(overrides),
+            }
+          );
+          chatStatusHint.textContent = `已正式儲存策略研究 #${res.note.id}`;
+          await selectSession(state.activeSessionId);
+        } catch (err) {
+          chatErrorText.textContent = `確認儲存失敗：${err.message}`;
+          chatErrorBanner.classList.remove("hidden");
+          confirmBtn.disabled = false;
+          cancelBtn.disabled = false;
+        }
+      });
+
+      cancelBtn.addEventListener("click", async () => {
+        confirmBtn.disabled = true;
+        cancelBtn.disabled = true;
+        try {
+          await apiFetch(
+            `/api/sessions/${state.activeSessionId}/strategy-drafts/${item.draft_id}/cancel`,
             { method: "POST" }
           );
           await selectSession(state.activeSessionId);
@@ -1425,6 +1558,351 @@
     jFilterDateFrom.value = "";
     jFilterDateTo.value = "";
     loadJournals();
+  });
+
+  // ---- M4：Dashboard 本地 SVG 圖表與策略研究知識庫 ----
+  const dashSymbolEl = document.getElementById("dash-filter-symbol");
+  const dashFromEl = document.getElementById("dash-filter-date-from");
+  const dashToEl = document.getElementById("dash-filter-date-to");
+  const dashApplyBtn = document.getElementById("dash-apply-btn");
+  const dashResetBtn = document.getElementById("dash-reset-btn");
+  const dashScopeBadge = document.getElementById("dash-scope-badge");
+
+  function renderLineChartSvg(containerId, points, valueKey, strokeColor, emptyText) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    if (!points || points.length === 0) {
+      el.innerHTML = `<div class="empty-hint">${escapeHtml(emptyText)}</div>`;
+      return;
+    }
+    const w = 440;
+    const h = 175;
+    const pad = 28;
+    const vals = [0, ...points.map((p) => Number(p[valueKey] || 0))];
+    let minV = Math.min(...vals);
+    let maxV = Math.max(...vals);
+    if (minV === maxV) {
+      minV -= 1;
+      maxV += 1;
+    }
+    const xStep = (w - pad * 2) / Math.max(1, vals.length - 1);
+    const yScale = (v) => h - pad - ((v - minV) / (maxV - minV)) * (h - pad * 2);
+    const coords = vals.map((v, idx) => `${(pad + idx * xStep).toFixed(1)},${yScale(v).toFixed(1)}`);
+    const zeroY = yScale(0).toFixed(1);
+
+    el.innerHTML = `
+      <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${escapeHtml(containerId)}">
+        <line x1="${pad}" y1="${zeroY}" x2="${w - pad}" y2="${zeroY}" stroke="#30363d" stroke-dasharray="3,3" />
+        <polyline fill="none" stroke="${strokeColor}" stroke-width="2.2" points="${coords.join(" ")}" />
+        <text x="${pad}" y="14" fill="#8b949e" font-size="11">Max: ${maxV.toFixed(2)}</text>
+        <text x="${pad}" y="${h - 6}" fill="#8b949e" font-size="11">Min: ${minV.toFixed(2)} | 最新: ${vals[vals.length - 1].toFixed(2)}</text>
+      </svg>
+    `;
+  }
+
+  function renderBarChartSvg(containerId, groupMap, emptyText) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    const entries = Object.entries(groupMap || {});
+    if (entries.length === 0) {
+      el.innerHTML = `<div class="empty-hint">${escapeHtml(emptyText)}</div>`;
+      return;
+    }
+    const w = 440;
+    const h = 175;
+    const padX = 28;
+    const padY = 26;
+    const vals = entries.map(([, m]) => Number(m.total_net_pnl || 0));
+    const maxAbs = Math.max(1, ...vals.map((v) => Math.abs(v)));
+    const zeroY = h / 2;
+    const barSlot = (w - padX * 2) / entries.length;
+    const barW = Math.min(40, barSlot * 0.65);
+
+    const bars = entries
+      .map(([label, m], idx) => {
+        const v = Number(m.total_net_pnl || 0);
+        const barH = (Math.abs(v) / maxAbs) * (h / 2 - padY);
+        const x = padX + idx * barSlot + (barSlot - barW) / 2;
+        const y = v >= 0 ? zeroY - barH : zeroY;
+        const color = v >= 0 ? "#22c55e" : "#ef4444";
+        const shortLabel = label.length > 7 ? label.slice(0, 5) : label;
+        return `
+          <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(2, barH).toFixed(1)}" fill="${color}" rx="2" />
+          <text x="${(x + barW / 2).toFixed(1)}" y="${h - 6}" fill="#8b949e" font-size="10" text-anchor="middle">${escapeHtml(shortLabel)}</text>
+          <text x="${(x + barW / 2).toFixed(1)}" y="${(v >= 0 ? y - 4 : y + barH + 11).toFixed(1)}" fill="#e6edf3" font-size="10" text-anchor="middle">${v}</text>
+        `;
+      })
+      .join("");
+
+    el.innerHTML = `
+      <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${escapeHtml(containerId)}">
+        <line x1="${padX}" y1="${zeroY}" x2="${w - padX}" y2="${zeroY}" stroke="#30363d" />
+        ${bars}
+      </svg>
+    `;
+  }
+
+  async function loadDashboard() {
+    const params = new URLSearchParams();
+    if (dashSymbolEl.value) params.set("symbol", dashSymbolEl.value);
+    if (dashFromEl.value) params.set("date_from", dashFromEl.value);
+    if (dashToEl.value) params.set("date_to", dashToEl.value);
+
+    const data = await apiFetch(`/api/dashboard?${params.toString()}`);
+
+    const curSym = dashSymbolEl.value;
+    dashSymbolEl.innerHTML = '<option value="">全部商品</option>';
+    (data.available_symbols || []).forEach((sym) => {
+      const opt = document.createElement("option");
+      opt.value = sym;
+      opt.textContent = sym;
+      if (sym === curSym) opt.selected = true;
+      dashSymbolEl.appendChild(opt);
+    });
+
+    const scopeParts = [];
+    if (data.filters.symbol) scopeParts.push(`商品: ${data.filters.symbol}`);
+    if (data.filters.date_from || data.filters.date_to) {
+      scopeParts.push(`日期: ${data.filters.date_from || "起"} ~ ${data.filters.date_to || "止"}`);
+    }
+    dashScopeBadge.textContent = scopeParts.length ? scopeParts.join(" | ") : "全部資料";
+
+    const ts = data.trade_summary;
+    const kpisEl = document.getElementById("dash-kpis");
+    const notesEl = document.getElementById("dash-trade-notes");
+    if (!ts.has_data) {
+      kpisEl.innerHTML = '<div class="empty-hint">目前篩選範圍內無交易紀錄。</div>';
+      notesEl.textContent = ts.unit_note || "";
+    } else {
+      const kpiItems = [
+        { label: "總交易筆數", value: ts.total },
+        { label: "累積淨損益 (無單位)", value: ts.total_net_pnl },
+        { label: "勝率", value: ts.win_rate !== null ? `${ts.win_rate}%` : "未定義" },
+        { label: "Expectancy", value: ts.expectancy !== null ? ts.expectancy : "未定義" },
+        { label: "平均獲利 / 虧損", value: `${ts.avg_win ?? "無"} / ${ts.avg_loss ?? "無"}` },
+        { label: "Profit Factor", value: ts.profit_factor !== null ? ts.profit_factor : "未定義" },
+        { label: "最大已實現回撤", value: ts.max_drawdown },
+      ];
+      kpisEl.innerHTML = kpiItems
+        .map((i) => `<div class="perf-box"><div class="label">${escapeHtml(i.label)}</div><div class="value">${escapeHtml(i.value)}</div></div>`)
+        .join("");
+      const msgs = [ts.unit_note];
+      if (ts.profit_factor_note) msgs.push(ts.profit_factor_note);
+      if (ts.total < 10) msgs.push(`樣本數僅 ${ts.total} 筆（少於 10 筆），統計僅供參考。`);
+      notesEl.textContent = msgs.filter(Boolean).join(" ");
+    }
+
+    renderLineChartSvg("chart-equity", data.equity_curve, "cum_pnl", "#3b82f6", "尚無交易資料可繪製損益曲線");
+    renderLineChartSvg("chart-drawdown", data.drawdown_curve, "drawdown", "#ef4444", "尚無交易資料可繪製回撤曲線");
+    renderBarChartSvg("chart-by-symbol", data.by_symbol, "尚無商品績效資料");
+    renderBarChartSvg("chart-by-side", data.by_side, "尚無多空方向資料");
+    renderBarChartSvg("chart-by-hour", data.by_entry_hour, "尚無進場時段資料");
+
+    const beh = data.behavior_summary;
+    document.getElementById("dash-behavior-summary").innerHTML = `
+      <div class="perf-summary-grid">
+        <div class="perf-box"><div class="label">日誌總數</div><div class="value">${beh.total_journals} 篇</div></div>
+        <div class="perf-box"><div class="label">關聯交易數 / 涵蓋率</div><div class="value">${beh.linked_trades_count} 筆 (${beh.journal_coverage_pct}%)</div></div>
+        <div class="perf-box"><div class="label">規則遵循分布</div><div class="value">遵守 ${beh.followed_rules_counts.yes} / 未遵守 ${beh.followed_rules_counts.no} / 未知 ${beh.followed_rules_counts.unknown}</div></div>
+      </div>
+      <div class="help-text">常見錯誤：${(beh.top_mistakes || []).map((m) => `${escapeHtml(m.mistake)}(${m.count})`).join("、") || "尚無紀錄"}</div>
+      <div class="help-text">常見情緒：${Object.entries(beh.by_emotion || {}).map(([k, v]) => `${escapeHtml(k)}(${v})`).join("、") || "尚無紀錄"}</div>
+      <div class="status-hint">${escapeHtml(beh.note)}</div>
+    `;
+
+    const st = data.strategy_summary;
+    const recentHtml = (st.recent_notes || [])
+      .map(
+        (n) => `<div class="mini-list-item"><span>#${n.id} ${escapeHtml(n.title)}</span><span class="pill pill-muted">${escapeHtml(STRATEGY_STATUS_LABELS[n.status] || n.status)}</span></div>`
+      )
+      .join("");
+    document.getElementById("dash-strategy-summary").innerHTML = `
+      <div class="perf-summary-grid">
+        <div class="perf-box"><div class="label">研究紀錄總數</div><div class="value">${st.total} 筆</div></div>
+        <div class="perf-box"><div class="label">待驗證</div><div class="value">${st.pending_validation}</div></div>
+        <div class="perf-box"><div class="label">研究中</div><div class="value">${st.researching}</div></div>
+        <div class="perf-box"><div class="label">已完成研究</div><div class="value">${st.completed}</div></div>
+      </div>
+      <div class="mini-list">${recentHtml || '<div class="status-hint">尚無策略研究紀錄。</div>'}</div>
+    `;
+  }
+
+  dashApplyBtn.addEventListener("click", loadDashboard);
+  dashResetBtn.addEventListener("click", () => {
+    dashSymbolEl.value = "";
+    dashFromEl.value = "";
+    dashToEl.value = "";
+    loadDashboard();
+  });
+
+  // 策略研究知識庫頁面
+  const STRATEGY_TYPE_LABELS = {
+    strategy: "策略",
+    idea: "研究想法",
+    hypothesis: "研究假設",
+    finding: "研究發現",
+  };
+  const STRATEGY_STATUS_LABELS = {
+    draft: "待整理",
+    pending_validation: "待驗證",
+    researching: "研究中",
+    completed: "已完成研究",
+    archived: "暫停或封存",
+  };
+
+  const strategiesListEl = document.getElementById("strategies-list-container");
+  const strategiesTotalBadge = document.getElementById("strategies-total-badge");
+  const sFilterKeyword = document.getElementById("s-filter-keyword");
+  const sFilterSymbol = document.getElementById("s-filter-symbol");
+  const sFilterType = document.getElementById("s-filter-type");
+  const sFilterStatus = document.getElementById("s-filter-status");
+  const sFilterTag = document.getElementById("s-filter-tag");
+  const sApplyBtn = document.getElementById("s-apply-filters-btn");
+  const sResetBtn = document.getElementById("s-reset-filters-btn");
+  const newStrategyBtn = document.getElementById("new-strategy-btn");
+
+  const strategyModal = document.getElementById("strategy-modal");
+  const strategyModalTitle = document.getElementById("strategy-modal-title");
+  const smCancelBtn = document.getElementById("sm-cancel-btn");
+  const smSaveBtn = document.getElementById("sm-save-btn");
+  const smErrorEl = document.getElementById("sm-error");
+  let editingStrategyId = null;
+
+  async function loadStrategies() {
+    const params = new URLSearchParams({ page: "1", page_size: "50" });
+    if (sFilterKeyword.value.trim()) params.set("keyword", sFilterKeyword.value.trim());
+    if (sFilterSymbol.value.trim()) params.set("symbol", sFilterSymbol.value.trim());
+    if (sFilterType.value) params.set("note_type", sFilterType.value);
+    if (sFilterStatus.value) params.set("status", sFilterStatus.value);
+    if (sFilterTag.value.trim()) params.set("tag", sFilterTag.value.trim());
+
+    const data = await apiFetch(`/api/strategies?${params.toString()}`);
+    strategiesTotalBadge.textContent = `${data.total} 筆`;
+    strategiesListEl.innerHTML = "";
+
+    if (!data.items || data.items.length === 0) {
+      strategiesListEl.innerHTML =
+        '<div class="empty-hint">目前沒有策略研究紀錄，可透過聊天建立草稿或點擊「+ 手動新增研究」。</div>';
+      return;
+    }
+
+    data.items.forEach((n) => {
+      const card = document.createElement("div");
+      card.className = "journal-card";
+      card.innerHTML = `
+        <div class="journal-card-head">
+          <strong>#${n.id} ${escapeHtml(n.title)}</strong>
+          <div class="topbar-right">
+            <span class="pill pill-warn">${escapeHtml(STRATEGY_STATUS_LABELS[n.status] || n.status)}</span>
+            <button type="button" class="btn btn-ghost btn-xs s-edit-btn">檢視 / 編輯</button>
+            <button type="button" class="btn btn-ghost btn-xs s-del-btn">刪除</button>
+          </div>
+        </div>
+        <div class="journal-badges">
+          <span class="pill pill-muted">${escapeHtml(STRATEGY_TYPE_LABELS[n.note_type] || n.note_type)}</span>
+          ${n.symbol ? `<span class="pill pill-muted">${escapeHtml(n.symbol)}</span>` : ""}
+          ${n.strategy_name ? `<span class="pill pill-muted">策略: ${escapeHtml(n.strategy_name)}</span>` : ""}
+          ${(n.tags || []).map((t) => `<span class="pill pill-muted">#${escapeHtml(t)}</span>`).join("")}
+        </div>
+        <div class="journal-raw"><strong>使用者原文：</strong>${escapeHtml(n.raw_text)}</div>
+        ${n.summary ? `<div class="help-text"><strong>AI 整理：</strong>${escapeHtml(n.summary)}</div>` : ""}
+        ${n.hypothesis ? `<div class="help-text"><strong>待驗證假設：</strong>${escapeHtml(n.hypothesis)}</div>` : ""}
+        ${n.research_result ? `<div class="help-text"><strong>研究結果：</strong>${escapeHtml(n.research_result)}</div>` : ""}
+        ${n.evidence_limitations ? `<div class="status-hint"><strong>證據限制：</strong>${escapeHtml(n.evidence_limitations)}</div>` : ""}
+      `;
+
+      card.querySelector(".s-edit-btn").addEventListener("click", () => openStrategyModal(n));
+      card.querySelector(".s-del-btn").addEventListener("click", () => {
+        if (!window.confirm(`確定要刪除策略研究「#${n.id} ${n.title}」嗎？`)) return;
+        apiFetch(`/api/strategies/${n.id}`, { method: "DELETE" }).then(() => loadStrategies());
+      });
+      strategiesListEl.appendChild(card);
+    });
+  }
+
+  function openStrategyModal(existing = null) {
+    editingStrategyId = existing ? existing.id : null;
+    strategyModalTitle.textContent = existing ? `檢視 / 編輯策略研究 #${existing.id}` : "手動新增策略研究";
+    smErrorEl.classList.add("hidden");
+    document.getElementById("sm-type").value = existing ? existing.note_type : "idea";
+    document.getElementById("sm-status").value = existing ? existing.status : "draft";
+    document.getElementById("sm-title").value = existing ? existing.title : "";
+    document.getElementById("sm-symbol").value = existing ? (existing.symbol || "") : "";
+    document.getElementById("sm-strategy").value = existing ? (existing.strategy_name || "") : "";
+    document.getElementById("sm-tags").value = existing ? (existing.tags || []).join(", ") : "";
+    document.getElementById("sm-raw-text").value = existing ? existing.raw_text : "";
+    document.getElementById("sm-summary").value = existing ? (existing.summary || "") : "";
+    document.getElementById("sm-question").value = existing ? (existing.research_question || "") : "";
+    document.getElementById("sm-conditions").value = existing ? (existing.market_conditions || "") : "";
+    document.getElementById("sm-entry").value = existing ? (existing.entry_rules || "") : "";
+    document.getElementById("sm-exit").value = existing ? (existing.exit_rules || "") : "";
+    document.getElementById("sm-risk").value = existing ? (existing.risk_rules || "") : "";
+    document.getElementById("sm-hypothesis").value = existing ? (existing.hypothesis || "") : "";
+    document.getElementById("sm-validation").value = existing ? (existing.validation_method || "") : "";
+    document.getElementById("sm-result").value = existing ? (existing.research_result || "") : "";
+    document.getElementById("sm-limitations").value = existing ? (existing.evidence_limitations || "") : "";
+    document.getElementById("sm-sources").value = existing ? (existing.evidence_sources || []).join(", ") : "";
+    strategyModal.classList.remove("hidden");
+  }
+
+  newStrategyBtn.addEventListener("click", () => openStrategyModal(null));
+  smCancelBtn.addEventListener("click", () => strategyModal.classList.add("hidden"));
+  smSaveBtn.addEventListener("click", async () => {
+    smErrorEl.classList.add("hidden");
+    const splitStr = (v) => v.split(",").map((s) => s.trim()).filter(Boolean);
+    const optVal = (id) => document.getElementById(id).value.trim() || null;
+
+    const body = {
+      note_type: document.getElementById("sm-type").value,
+      status: document.getElementById("sm-status").value,
+      title: optVal("sm-title"),
+      symbol: optVal("sm-symbol"),
+      strategy_name: optVal("sm-strategy"),
+      tags: splitStr(document.getElementById("sm-tags").value),
+      raw_text: document.getElementById("sm-raw-text").value.trim(),
+      summary: document.getElementById("sm-summary").value.trim(),
+      research_question: optVal("sm-question"),
+      market_conditions: optVal("sm-conditions"),
+      entry_rules: optVal("sm-entry"),
+      exit_rules: optVal("sm-exit"),
+      risk_rules: optVal("sm-risk"),
+      hypothesis: optVal("sm-hypothesis"),
+      validation_method: optVal("sm-validation"),
+      research_result: optVal("sm-result"),
+      evidence_limitations: optVal("sm-limitations"),
+      evidence_sources: splitStr(document.getElementById("sm-sources").value),
+    };
+
+    try {
+      if (editingStrategyId) {
+        await apiFetch(`/api/strategies/${editingStrategyId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      } else {
+        await apiFetch("/api/strategies", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      }
+      strategyModal.classList.add("hidden");
+      await loadStrategies();
+    } catch (err) {
+      smErrorEl.textContent = err.message;
+      smErrorEl.classList.remove("hidden");
+    }
+  });
+
+  sApplyBtn.addEventListener("click", loadStrategies);
+  sResetBtn.addEventListener("click", () => {
+    sFilterKeyword.value = "";
+    sFilterSymbol.value = "";
+    sFilterType.value = "";
+    sFilterStatus.value = "";
+    sFilterTag.value = "";
+    loadStrategies();
   });
 
   // 初始化啟動

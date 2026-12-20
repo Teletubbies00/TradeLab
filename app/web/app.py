@@ -30,7 +30,18 @@ from app.database import (
 )
 from app.services.analytics_service import (
     analyze_journal_behavior,
+    get_dashboard_data,
     get_performance_analysis,
+)
+from app.services.strategy_service import (
+    cancel_strategy_draft,
+    confirm_strategy_draft,
+    create_strategy_note,
+    delete_strategy_note,
+    get_strategy_note,
+    list_session_strategy_drafts,
+    list_strategy_notes,
+    update_strategy_note,
 )
 from app.services.journal_service import (
     cancel_journal_draft,
@@ -58,10 +69,17 @@ from app.web.schemas import (
     SessionCreateRequest,
     SessionResponse,
     SessionUpdateRequest,
+    StrategyNotePayload,
+    StrategyNoteUpdatePayload,
     SystemStatusResponse,
 )
 
-APP_VERSION = "0.4.1-m3"
+APP_VERSION = "0.4.0-m4"
+WRITE_DRAFT_TOOLS = {
+    "prepare_trade_journal",
+    "prepare_strategy_note",
+    "prepare_strategy_update",
+}
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 ALLOWED_LOCAL_ORIGINS = {"localhost", "127.0.0.1", "::1", "testserver"}
 
@@ -225,10 +243,14 @@ def create_app() -> FastAPI:
             if r["role"] != "system"
         ]
         pending_drafts = await asyncio.to_thread(list_session_drafts, session_id)
+        pending_strategy_drafts = await asyncio.to_thread(
+            list_session_strategy_drafts, session_id
+        )
         return {
             "session": session,
             "messages": visible,
             "pending_drafts": pending_drafts,
+            "pending_strategy_drafts": pending_strategy_drafts,
         }
 
     @fastapi_app.post("/api/sessions/{session_id}/chat", response_model=ChatResponse)
@@ -258,7 +280,7 @@ def create_app() -> FastAPI:
                 base_reg = create_default_registry()
                 ro_reg = ToolRegistry()
                 for tname in base_reg.list_names():
-                    if tname != "prepare_trade_journal":
+                    if tname not in WRITE_DRAFT_TOOLS:
                         ro_reg.register(base_reg.get(tname))
                 registry_to_use = ro_reg
 
@@ -351,7 +373,7 @@ def create_app() -> FastAPI:
                     base_reg = create_default_registry()
                     ro_reg = ToolRegistry()
                     for tname in base_reg.list_names():
-                        if tname != "prepare_trade_journal":
+                        if tname not in WRITE_DRAFT_TOOLS:
                             ro_reg.register(base_reg.get(tname))
                     registry_to_use = ro_reg
 
@@ -667,6 +689,124 @@ def create_app() -> FastAPI:
         try:
             return await asyncio.to_thread(
                 analyze_journal_behavior,
+                symbol=symbol,
+                date_from=date_from,
+                date_to=date_to,
+            )
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+
+    @fastapi_app.post("/api/sessions/{session_id}/strategy-drafts/{draft_id}/confirm")
+    async def api_confirm_strategy_draft(
+        session_id: str,
+        draft_id: str,
+        payload: StrategyNoteUpdatePayload | None = None,
+    ):
+        overrides = (
+            payload.model_dump(exclude_none=True) if payload is not None else None
+        )
+        try:
+            return await asyncio.to_thread(
+                confirm_strategy_draft,
+                draft_id,
+                session_id,
+                overrides,
+            )
+        except PermissionError as err:
+            raise HTTPException(status_code=403, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except sqlite3.Error as err:
+            raise HTTPException(status_code=500, detail=f"資料庫錯誤：{err}")
+
+    @fastapi_app.post("/api/sessions/{session_id}/strategy-drafts/{draft_id}/cancel")
+    async def api_cancel_strategy_draft(session_id: str, draft_id: str):
+        try:
+            return await asyncio.to_thread(
+                cancel_strategy_draft,
+                draft_id,
+                session_id,
+            )
+        except PermissionError as err:
+            raise HTTPException(status_code=403, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except sqlite3.Error as err:
+            raise HTTPException(status_code=500, detail=f"資料庫錯誤：{err}")
+
+    @fastapi_app.get("/api/strategies")
+    async def api_list_strategies(
+        symbol: str | None = Query(default=None),
+        strategy_name: str | None = Query(default=None),
+        tag: str | None = Query(default=None),
+        keyword: str | None = Query(default=None),
+        status: str | None = Query(default=None),
+        note_type: str | None = Query(default=None),
+        page: int = Query(default=1, ge=1),
+        page_size: int = Query(default=20, ge=1, le=100),
+    ):
+        try:
+            return await asyncio.to_thread(
+                list_strategy_notes,
+                symbol=symbol,
+                strategy_name=strategy_name,
+                tag=tag,
+                keyword=keyword,
+                status=status,
+                note_type=note_type,
+                page=page,
+                page_size=page_size,
+            )
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+
+    @fastapi_app.post("/api/strategies", status_code=201)
+    async def api_create_strategy(payload: StrategyNotePayload):
+        data = payload.model_dump()
+        data["source"] = "manual"
+        try:
+            return await asyncio.to_thread(create_strategy_note, data)
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except sqlite3.Error as err:
+            raise HTTPException(status_code=500, detail=f"資料庫錯誤：{err}")
+
+    @fastapi_app.get("/api/strategies/{note_id}")
+    async def api_get_strategy(note_id: int):
+        item = await asyncio.to_thread(get_strategy_note, note_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="找不到指定的策略研究紀錄")
+        return item
+
+    @fastapi_app.patch("/api/strategies/{note_id}")
+    async def api_update_strategy(note_id: int, payload: StrategyNoteUpdatePayload):
+        data = payload.model_dump(exclude_none=True)
+        try:
+            updated = await asyncio.to_thread(update_strategy_note, note_id, data)
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except sqlite3.Error as err:
+            raise HTTPException(status_code=500, detail=f"資料庫錯誤：{err}")
+        if not updated:
+            raise HTTPException(status_code=404, detail="找不到指定的策略研究紀錄")
+        return updated
+
+    @fastapi_app.delete("/api/strategies/{note_id}")
+    async def api_delete_strategy(note_id: int):
+        deleted = await asyncio.to_thread(delete_strategy_note, note_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="找不到指定的策略研究紀錄")
+        return {"deleted": True, "note_id": note_id}
+
+    @fastapi_app.get("/api/dashboard")
+    async def api_dashboard(
+        symbol: str | None = Query(default=None),
+        date_from: str | None = Query(default=None),
+        date_to: str | None = Query(default=None),
+    ):
+        try:
+            return await asyncio.to_thread(
+                get_dashboard_data,
                 symbol=symbol,
                 date_from=date_from,
                 date_to=date_to,

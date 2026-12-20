@@ -1,6 +1,6 @@
 # TradeLab AI Agent — 系統架構設計文件
 
-> 版本：v0.4.1-m3（M3 品質修正與聊天體驗改善階段）  
+> 版本：v0.4.0-m4（M4 策略知識庫與交易研究 Dashboard 階段）  
 > 分支：`feat/final-v1`  
 
 ## 1. 整體架構概觀
@@ -97,3 +97,11 @@ TradeLab 採用單體式 Python 架構，於 Podman 容器內運行 FastAPI + Uv
 | `trade_import_keys` | CSV 匯入去重指紋 | `fingerprint` (PK), `trade_id` (UNIQUE FK -> `trades.id` ON DELETE CASCADE) |
 | `chat_sessions` | 對話 Session | `id` (PK), `title`, `created_at`, `updated_at` |
 | `chat_messages` | 多輪對話與追蹤持久化 | `id` (PK), `session_id` (FK -> `chat_sessions.id` ON DELETE CASCADE), `role` (`system`/`user`/`assistant`/`tool`), `content`, `tool_calls_json`, `tool_name`, `trace_json`, `created_at` |
+
+
+## 4. 技術選型補充：為何知識庫不使用外部向量資料庫與 RAG
+
+TradeLab M4 的個人策略知識庫採用 **SQLite 結構化欄位 + 關鍵字 / 標籤檢索**（`query_strategy_notes`、`get_strategy_note_detail`），刻意不引入外部向量資料庫（如 Chroma/FAISS）或 Embedding 模型進行傳統 RAG，理由如下：
+1. **資料結構高度明確**：個人策略與研究紀錄包含明確的商品（`symbol`）、策略名稱（`strategy_name`）、標籤（`tags`）與研究狀態（`status`），結構化查詢比語意相似度檢索更精確且可預期。
+2. **個人研究筆記規模適中**：使用者個人筆記通常在數十至數百筆以內，SQLite `LIKE` 與標籤過濾即可在毫秒內完成，且不增加本機記憶體與容器體積負擔。
+3. **降低錯誤與維持單純性**：無須額外維護 Embedding 模型與向量索引同步，符合課程對「簡單、穩定、容易容器部署」與不依賴複雜架構的原則。

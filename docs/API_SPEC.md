@@ -1,4 +1,4 @@
-# TradeLab AI Agent — Web API 規格（v0.4.1-m3）
+# TradeLab AI Agent — Web API 規格（v0.4.0-m4）
 
 > 基底位址：`http://127.0.0.1:8000`（僅限本機存取，寫入端點啟用 Origin 來源檢查，拒絕非本機跨來源請求）。
 
@@ -101,3 +101,17 @@
 
 ### `POST /api/sessions/{session_id}/messages/{message_id}/feedback`（v0.4.1-m3 新增）
 - **用途**：儲存或清除 AI 回覆的讚/倒讚評價（`rating: "up" | "down" | "none"`）至 `message_feedback` 資料表。
+
+
+---
+
+## 5. 策略知識庫與 Dashboard（M4 新增）
+
+### `POST /api/sessions/{session_id}/strategy-drafts/{draft_id}/confirm` 與 `/cancel`
+- **用途**：確認或取消 Session 綁定之策略研究草稿（支援新建與更新草稿），防止跨 Session 存取（`403`）與重複確認建檔。
+
+### `GET /api/strategies` / `POST /api/strategies` / `GET /api/strategies/{note_id}` / `PATCH /api/strategies/{note_id}` / `DELETE /api/strategies/{note_id}`
+- **用途**：個人策略知識庫 CRUD 與多條件搜尋（`keyword`、`symbol`、`strategy_name`、`tag`、`status`、`note_type`）。
+
+### `GET /api/dashboard`
+- **用途**：依 `symbol`、`date_from`、`date_to` 回傳後端直接計算之交易績效摘要、累積損益與回撤曲線、商品/方向/進場小時分組、日誌行為摘要及策略知識庫統計。

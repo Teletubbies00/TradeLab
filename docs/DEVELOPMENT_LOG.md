@@ -176,3 +176,28 @@
     4. 無虧損樣本時仍可能推論風險控制缺失。
     5. 回答過度冗長，重複輸出統計資料與空泛建議。
     6. 同 Session 多輪工具呼叫可能觸發最大步數限制（5 步）。
+
+
+---
+
+## 2026-12-20 — Milestone 4（M4）：策略知識庫與交易研究 Dashboard（v0.4.0-m4）
+
+### 1. M3 最終封存
+- 建立 [`docs/M7_INTEGRATION_CHECKLIST.md`](./M7_INTEGRATION_CHECKLIST.md) 記錄 6 項真實 Qwen3 8B 個人化診斷待檢項目。
+- 建立 M3 Checkpoint Commit `e714489` 與本機 Tag `v0.4.1-m3`。
+
+### 2. M4 完成項目
+- **資料庫 Migration 6（`app/database.py`）**：新增 `strategy_notes`（支援 `strategy`/`idea`/`hypothesis`/`finding`、5 種研究狀態 `draft`/`pending_validation`/`researching`/`completed`/`archived`、完整規則/假設/結果/限制欄位與 M5 預留欄位 `backtest_ref_id`）及 `strategy_drafts`。
+- **Service 與 Dashboard 彙總（`app/services/strategy_service.py`、`app/services/analytics_service.py`）**：
+  - 實作策略草稿確認/取消、CRUD、關鍵字與多條件查詢。
+  - 實作 `get_dashboard_data()`，複用既有統計函式產生 KPI、累積損益/回撤曲線、分組比較、行為摘要與策略研究摘要（未關聯交易之日誌不納入客觀績效歸因）。
+- **Agent Tools（`app/tools/strategy_tools.py`）**：新增 `prepare_strategy_note`、`query_strategy_notes`、`get_strategy_note_detail`、`prepare_strategy_update`，並於實測後精簡 `query_strategy_notes` 參數避免小模型過度過濾 `note_type`/`status`。
+- **Web API 與前端（`app/web/`、`app/static/`）**：開放「總覽 Dashboard」（5 張純本地 SVG 圖表，零外部 CDN）與「策略研究」頁面，並於聊天區支援策略草稿確認卡片。
+
+### 3. M4 測試與驗證結果
+- **自動化測試（`test_m1_core.py` ~ `test_m4_strategy_dashboard.py`）**：
+  - 本機：**30/30 通過**（`2.010s`）；Podman `tradelab:v0.4.0-m4`：**30/30 通過**（`0.957s`）。
+- **12 題真實 Qwen3 8B Benchmark（`tests/results/v0.4.0-m4.json`）**：**12/12 通過（100%）**。
+- **真實瀏覽器整合測試（`http://127.0.0.1:18082`，合成 DB `m4_integration_test.db`）**：
+  - 驗證 CSV 匯入 8 筆、自然語言建立 FVG 假設草稿（未確認前策略頁 `0 筆`）、確認儲存後顯示 `1 筆`、查詢不存在的「RSI 背離」誠實回報無資料、Dashboard KPI 與 5 張本地 SVG 圖表渲染正確，以及容器重啟後 `trades: 8, strategies: 1` 完整持久化。
+  - 針對首次瀏覽器實測發現的「查詢 FVG 研究想法時模型誤加 `note_type='idea'` 過濾導致漏查 `hypothesis`」問題，已於 `strategy_tools.py` 精簡查詢工具參數並於重建後的 `tradelab:v0.4.0-m4` 實測真實 `qwen3:8b` 驗證通過（正確以 `{'keyword': 'FVG'}` 查得該筆待驗證研究假設）。

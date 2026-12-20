@@ -19,9 +19,8 @@
       </div>
 
       <nav class="nav-menu">
-        <button class="nav-item disabled-nav" data-view="coming-soon" data-feature="總覽 Dashboard (M4)">
+        <button class="nav-item" data-view="dashboard" id="nav-dashboard">
           <span>總覽 Dashboard</span>
-          <span class="badge-soon">M4</span>
         </button>
         <button class="nav-item active" data-view="chat" id="nav-chat">
           <span>AI 交易助理</span>
@@ -32,9 +31,8 @@
         <button class="nav-item" data-view="journals" id="nav-journals">
           <span>交易日誌</span>
         </button>
-        <button class="nav-item disabled-nav" data-view="coming-soon" data-feature="策略研究 (M4)">
+        <button class="nav-item" data-view="strategies" id="nav-strategies">
           <span>策略研究</span>
-          <span class="badge-soon">M4</span>
         </button>
         <button class="nav-item disabled-nav" data-view="coming-soon" data-feature="回測實驗室 (M5)">
           <span>回測實驗室</span>
@@ -71,6 +69,61 @@
           <button id="toggle-trace-btn" class="btn btn-ghost btn-sm" type="button">收合 Trace</button>
         </div>
       </header>
+
+      <!-- 視圖 0：總覽 Dashboard -->
+      <section id="view-dashboard" class="view">
+        <div class="card">
+          <div class="card-header">
+            <h2>交易研究總覽 Dashboard</h2>
+            <span id="dash-scope-badge" class="pill pill-muted">全部資料</span>
+          </div>
+          <div class="filter-bar">
+            <select id="dash-filter-symbol">
+              <option value="">全部商品</option>
+            </select>
+            <input type="date" id="dash-filter-date-from" title="起始出場日期" />
+            <input type="date" id="dash-filter-date-to" title="結束出場日期" />
+            <button id="dash-apply-btn" class="btn btn-secondary btn-sm" type="button">套用篩選</button>
+            <button id="dash-reset-btn" class="btn btn-ghost btn-sm" type="button">重設</button>
+          </div>
+          <div id="dash-kpis" class="perf-summary-grid"></div>
+          <div id="dash-trade-notes" class="help-text"></div>
+        </div>
+
+        <div class="dash-charts-grid">
+          <div class="card">
+            <div class="card-header"><h2>累積淨損益曲線</h2></div>
+            <div id="chart-equity" class="chart-box"></div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h2>已實現回撤曲線</h2></div>
+            <div id="chart-drawdown" class="chart-box"></div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h2>商品績效比較</h2></div>
+            <div id="chart-by-symbol" class="chart-box"></div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h2>多空方向績效比較</h2></div>
+            <div id="chart-by-side" class="chart-box"></div>
+          </div>
+          <div class="card dash-span-2">
+            <div class="card-header"><h2>進場小時績效比較</h2></div>
+            <div id="chart-by-hour" class="chart-box"></div>
+          </div>
+        </div>
+
+        <div class="dash-charts-grid">
+          <div class="card">
+            <div class="card-header"><h2>交易行為摘要（主觀日誌）</h2></div>
+            <div id="dash-behavior-summary"></div>
+          </div>
+          <div class="card">
+            <div class="card-header"><h2>策略研究摘要（知識庫）</h2></div>
+            <div id="dash-strategy-summary"></div>
+          </div>
+        </div>
+      </section>
 
       <!-- 視圖 1：AI 交易助理 -->
       <section id="view-chat" class="view active">
@@ -191,6 +244,42 @@
         </div>
       </section>
 
+      <!-- 視圖 2.6：策略研究知識庫 -->
+      <section id="view-strategies" class="view">
+        <div class="card">
+          <div class="card-header">
+            <h2>個人策略與研究知識庫</h2>
+            <div class="topbar-right">
+              <span id="strategies-total-badge" class="pill pill-muted">0 筆</span>
+              <button id="new-strategy-btn" class="btn btn-primary btn-sm" type="button">+ 手動新增研究</button>
+            </div>
+          </div>
+          <div class="filter-bar">
+            <input type="text" id="s-filter-keyword" placeholder="關鍵字搜尋" class="input-sm" />
+            <input type="text" id="s-filter-symbol" placeholder="商品 (如 MNQ)" class="input-sm" />
+            <select id="s-filter-type">
+              <option value="">全部類型</option>
+              <option value="strategy">策略</option>
+              <option value="idea">研究想法</option>
+              <option value="hypothesis">研究假設</option>
+              <option value="finding">研究發現</option>
+            </select>
+            <select id="s-filter-status">
+              <option value="">全部狀態</option>
+              <option value="draft">待整理</option>
+              <option value="pending_validation">待驗證</option>
+              <option value="researching">研究中</option>
+              <option value="completed">已完成研究</option>
+              <option value="archived">暫停或封存</option>
+            </select>
+            <input type="text" id="s-filter-tag" placeholder="標籤" class="input-sm" />
+            <button id="s-apply-filters-btn" class="btn btn-secondary btn-sm" type="button">查詢</button>
+            <button id="s-reset-filters-btn" class="btn btn-ghost btn-sm" type="button">重設</button>
+          </div>
+          <div id="strategies-list-container" class="journals-list"></div>
+        </div>
+      </section>
+
       <!-- 視圖 3：系統設定與狀態 -->
       <section id="view-settings" class="view">
         <div class="card">
@@ -294,6 +383,60 @@
       <div class="modal-actions">
         <button id="jm-cancel-btn" class="btn btn-ghost" type="button">取消</button>
         <button id="jm-save-btn" class="btn btn-primary" type="button">儲存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 新增/編輯策略研究 Modal -->
+  <div id="strategy-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-box modal-lg">
+      <h3 id="strategy-modal-title">新增策略研究紀錄</h3>
+      <div class="form-grid">
+        <label>紀錄類型
+          <select id="sm-type">
+            <option value="idea">研究想法</option>
+            <option value="strategy">策略</option>
+            <option value="hypothesis">研究假設</option>
+            <option value="finding">研究發現</option>
+          </select>
+        </label>
+        <label>研究狀態
+          <select id="sm-status">
+            <option value="draft">待整理</option>
+            <option value="pending_validation">待驗證</option>
+            <option value="researching">研究中</option>
+            <option value="completed">已完成研究</option>
+            <option value="archived">暫停或封存</option>
+          </select>
+        </label>
+        <label>標題 <input type="text" id="sm-title" placeholder="選填" /></label>
+        <label>適用商品 <input type="text" id="sm-symbol" placeholder="如 MNQ" /></label>
+        <label>策略名稱 <input type="text" id="sm-strategy" placeholder="如 FVG 回踩" /></label>
+        <label>標籤 (逗號分隔) <input type="text" id="sm-tags" placeholder="FVG, 市場結構" /></label>
+      </div>
+      <label class="full-label">使用者原始敘述（必填）
+        <textarea id="sm-raw-text" rows="3"></textarea>
+      </label>
+      <details class="draft-advanced">
+        <summary>進階研究與規則欄位（摘要、研究問題、規則、假設與驗證）</summary>
+        <div class="form-grid" style="margin-top: 8px;">
+          <label>AI 整理摘要 <input type="text" id="sm-summary" /></label>
+          <label>研究問題 <input type="text" id="sm-question" /></label>
+          <label>策略適用條件 <input type="text" id="sm-conditions" /></label>
+          <label>進場規則 <input type="text" id="sm-entry" /></label>
+          <label>出場規則 <input type="text" id="sm-exit" /></label>
+          <label>風險管理規則 <input type="text" id="sm-risk" /></label>
+          <label>待驗證假設 <input type="text" id="sm-hypothesis" /></label>
+          <label>驗證方式 <input type="text" id="sm-validation" /></label>
+          <label>研究結果 <input type="text" id="sm-result" /></label>
+          <label>證據限制 <input type="text" id="sm-limitations" /></label>
+          <label>證據來源 (逗號分隔) <input type="text" id="sm-sources" /></label>
+        </div>
+      </details>
+      <div id="sm-error" class="error-banner hidden"></div>
+      <div class="modal-actions" style="margin-top: 10px;">
+        <button id="sm-cancel-btn" class="btn btn-ghost" type="button">取消</button>
+        <button id="sm-save-btn" class="btn btn-primary" type="button">儲存</button>
       </div>
     </div>
   </div>
