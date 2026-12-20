@@ -29,7 +29,8 @@ SYSTEM_PROMPT = (
     "6. 進階績效（期望值、Profit Factor、最大回撤、時段）用 analyze_trade_performance；錯誤與規則比較用 analyze_journal_behavior；綜合診斷用 diagnose_trading_issues。\n"
     "7. 診斷回答須優先呈現工具回傳的 verified_summary_markdown 數值，區分客觀事實、自述原因與待驗證假設；不將相關性宣稱為因果，不因少數獲利交易宣稱策略成功。\n"
     "8. 記錄策略研究想法用 prepare_strategy_note / prepare_strategy_update；查詢過去研究想法用 query_strategy_notes / get_strategy_note_detail（查無紀錄不得捏造）。FVG 指 Fair Value Gap。\n"
-    "9. 行情與回測用 list_ohlcv_datasets、run_fvg_research、run_fvg_backtest、query_backtest_runs；缺少行情資料須明確告知，不得捏造回測結果。本系統不提供即時買賣建議或自動下單。"
+    "9. 行情與回測用 list_ohlcv_datasets、run_fvg_research、run_fvg_backtest、query_backtest_runs；缺少行情資料須明確告知，不得捏造回測結果。\n"
+    "10. 市場監控與通知用 query_monitor_rules_and_status、query_alert_history、prepare_alert_rule；建立監控規則僅能產生草稿由使用者確認，不得直接寫入或觸發下單。"
 )
 
 
@@ -249,6 +250,9 @@ def execute_agent(
         "run_fvg_research": "正在執行 FVG 型態統計研究...",
         "run_fvg_backtest": "正在執行 FVG 策略回測...",
         "query_backtest_runs": "正在查詢歷史回測紀錄...",
+        "query_monitor_rules_and_status": "正在查詢市場監控規則與狀態...",
+        "query_alert_history": "正在查詢型態通知歷史...",
+        "prepare_alert_rule": "正在整理市場監控規則草稿...",
     }
 
     def _emit_status(msg: str) -> None:

@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Image = "tradelab:v0.4.0-m5",
+    [string]$Image = "tradelab:v0.4.0-m6",
     [string]$ContainerName = "tradelab-web",
     [string]$OllamaUrl = $(if ($env:OLLAMA_BASE_URL) { $env:OLLAMA_BASE_URL } else { "http://172.18.160.1:11435" }),
     [string]$Model = $(if ($env:TRADELAB_MODEL) { $env:TRADELAB_MODEL } else { "qwen3:8b" }),
@@ -107,12 +107,20 @@ Write-Host "映像檔: $Image | 容器名稱: $ContainerName | 資料庫: $DbPat
 $prevEA = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 try {
+    $envArgs = @(
+        "-e", "OLLAMA_BASE_URL=$OllamaUrl",
+        "-e", "OLLAMA_URL=$OllamaUrl",
+        "-e", "TRADELAB_MODEL=$Model",
+        "-e", "TRADELAB_DB_PATH=$DbPath"
+    )
+    if ($env:TELEGRAM_BOT_TOKEN) { $envArgs += @("-e", "TELEGRAM_BOT_TOKEN=$($env:TELEGRAM_BOT_TOKEN)") }
+    if ($env:TELEGRAM_CHAT_ID) { $envArgs += @("-e", "TELEGRAM_CHAT_ID=$($env:TELEGRAM_CHAT_ID)") }
+    if ($env:TRADELAB_AUTO_START_MONITOR) { $envArgs += @("-e", "TRADELAB_AUTO_START_MONITOR=$($env:TRADELAB_AUTO_START_MONITOR)") }
+
     podman run --rm `
         --name $ContainerName `
         -p "127.0.0.1:${Port}:8000" `
-        -e "OLLAMA_BASE_URL=$OllamaUrl" `
-        -e "TRADELAB_MODEL=$Model" `
-        -e "TRADELAB_DB_PATH=$DbPath" `
+        @envArgs `
         -v "${DataDir}:/app/data:rw" `
         $Image
     $runExit = $LASTEXITCODE

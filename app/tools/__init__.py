@@ -17,6 +17,12 @@ from app.tools.market_tools import (
     run_fvg_backtest,
     run_fvg_research,
 )
+from app.tools.monitor_tools import (
+    MONITOR_TOOL_SPECS,
+    prepare_alert_rule,
+    query_alert_history,
+    query_monitor_rules_and_status,
+)
 from app.tools.registry import ConfirmationRequiredError, ToolRegistry, ToolSpec
 from app.tools.strategy_tools import (
     STRATEGY_TOOL_SPECS,
@@ -41,6 +47,7 @@ def create_default_registry() -> ToolRegistry:
         *ANALYTICS_TOOL_SPECS,
         *STRATEGY_TOOL_SPECS,
         *MARKET_TOOL_SPECS,
+        *MONITOR_TOOL_SPECS,
     ]:
         registry.register(spec)
     return registry

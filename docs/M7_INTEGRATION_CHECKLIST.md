@@ -24,3 +24,6 @@
 - [ ] **回測進場當根 K 線成交順序歧義**：驗證保守停損優先規則（`same_bar_ambiguous_sl`）與歧義事件計數及說明一致性。
 - [ ] **FVG 各回補率截尾樣本與分母一致性**：覆核首次觸及、50% 與完全回補率之截尾樣本（`is_censored`）排除與分母標示。
 - [ ] **回測交易成本、滑價與損益單位一致性**：覆核 Tick Size/Value 存在時以 `currency` 計算，缺失時僅以 `price_points` 輸出。
+- [ ] **M6 19 工具稀釋 Benchmark 退化（`v0.4.0-m6_qwen3_8b.json`）**：當註冊工具擴增至 19 個後，`qwen3:8b` 在 T05~T07 誤稱無查詢工具、T08~T12 誤選 `query_backtest_runs`；M7 需實作依意圖分類之精簡工具子集路由。
+- [ ] **Yahoo Finance 期貨代碼對應**：實測 `NQ=F` 可成功取得 345 根 K 線，但直接輸入 `MNQ` 無法取得行情；需於文件或介面提示 Yahoo Finance 商品代碼格式（如 `NQ=F`、`GC=F`）。
+- [ ] **真實 Telegram Token 實機送達驗證**：M6 測試階段已驗證 Mock Telegram 成功/失敗/逾時與未設定 Token 本地模擬，真實 Telegram Bot 訊息送達待使用者設定個人 Token 與 Chat ID 後驗證。

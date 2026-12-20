@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import sqlite3
 import time
 import urllib.error
@@ -72,6 +73,21 @@ from app.services.journal_service import (
     search_candidate_trades,
     update_journal,
 )
+from app.services.monitor_service import (
+    cancel_alert_rule_draft,
+    confirm_alert_rule_draft,
+    create_alert_rule,
+    delete_alert_rule,
+    get_alert_rule,
+    list_alert_history,
+    list_alert_rules,
+    list_session_alert_drafts,
+    monitor_worker,
+    scan_rule_once,
+    send_manual_test_alert,
+    update_alert_rule,
+)
+from app.services.telegram_service import check_telegram_status
 from app.services.trade_service import (
     MAX_CSV_UPLOAD_BYTES,
     import_csv_content,
@@ -79,6 +95,9 @@ from app.services.trade_service import (
     query_trades,
 )
 from app.web.schemas import (
+    AlertDraftConfirmRequest,
+    AlertRulePayload,
+    AlertRuleUpdatePayload,
     ChatRequest,
     ChatResponse,
     FVGBacktestRequest,
@@ -86,6 +105,7 @@ from app.web.schemas import (
     JournalPayload,
     JournalUpdatePayload,
     LinkStrategyRequest,
+    ManualTestAlertRequest,
     MessageFeedbackRequest,
     SessionCreateRequest,
     SessionResponse,
@@ -95,11 +115,12 @@ from app.web.schemas import (
     SystemStatusResponse,
 )
 
-APP_VERSION = "0.4.0-m5"
+APP_VERSION = "0.4.0-m6"
 WRITE_DRAFT_TOOLS = {
     "prepare_trade_journal",
     "prepare_strategy_note",
     "prepare_strategy_update",
+    "prepare_alert_rule",
 }
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 ALLOWED_LOCAL_ORIGINS = {"localhost", "127.0.0.1", "::1", "testserver"}
@@ -149,7 +170,13 @@ def create_app() -> FastAPI:
     async def lifespan(fastapi_app: FastAPI):
         await asyncio.to_thread(initialize_database, None, True)
         fastapi_app.state.session_locks = {}
-        yield
+        auto_start = os.environ.get("TRADELAB_AUTO_START_MONITOR", "true").strip().lower() != "false"
+        if auto_start:
+            monitor_worker.start()
+        try:
+            yield
+        finally:
+            monitor_worker.stop(timeout=3.0)
 
     fastapi_app = FastAPI(
         title="TradeLab AI Agent",
@@ -267,11 +294,15 @@ def create_app() -> FastAPI:
         pending_strategy_drafts = await asyncio.to_thread(
             list_session_strategy_drafts, session_id
         )
+        pending_alert_drafts = await asyncio.to_thread(
+            list_session_alert_drafts, session_id
+        )
         return {
             "session": session,
             "messages": visible,
             "pending_drafts": pending_drafts,
             "pending_strategy_drafts": pending_strategy_drafts,
+            "pending_alert_drafts": pending_alert_drafts,
         }
 
     @fastapi_app.post("/api/sessions/{session_id}/chat", response_model=ChatResponse)
@@ -1034,6 +1065,153 @@ def create_app() -> FastAPI:
             )
         except ValueError as err:
             raise HTTPException(status_code=400, detail=str(err))
+
+    # ------------------------------------------------------------------
+    # M6: Market Monitoring, Alert Rules & Telegram Integration API
+    # ------------------------------------------------------------------
+
+    @fastapi_app.post("/api/sessions/{session_id}/alert-drafts/{draft_id}/confirm")
+    async def api_confirm_alert_draft(
+        session_id: str,
+        draft_id: str,
+        payload: AlertDraftConfirmRequest | None = None,
+    ):
+        session = await asyncio.to_thread(get_session, session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail="找不到指定的對話 Session")
+        overrides = payload.model_dump(exclude_none=True) if payload else {}
+        try:
+            return await asyncio.to_thread(
+                confirm_alert_rule_draft,
+                session_id=session_id,
+                draft_id=draft_id,
+                overrides=overrides,
+            )
+        except LookupError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=409, detail=str(err))
+
+    @fastapi_app.post("/api/sessions/{session_id}/alert-drafts/{draft_id}/cancel")
+    async def api_cancel_alert_draft(session_id: str, draft_id: str):
+        session = await asyncio.to_thread(get_session, session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail="找不到指定的對話 Session")
+        try:
+            return await asyncio.to_thread(
+                cancel_alert_rule_draft,
+                session_id=session_id,
+                draft_id=draft_id,
+            )
+        except LookupError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=409, detail=str(err))
+
+    @fastapi_app.get("/api/monitor/status")
+    async def api_monitor_status():
+        return await asyncio.to_thread(monitor_worker.get_status)
+
+    @fastapi_app.post("/api/monitor/worker/start")
+    async def api_monitor_worker_start():
+        started = await asyncio.to_thread(monitor_worker.start)
+        status = await asyncio.to_thread(monitor_worker.get_status)
+        return {"started": started, **status}
+
+    @fastapi_app.post("/api/monitor/worker/stop")
+    async def api_monitor_worker_stop():
+        stopped = await asyncio.to_thread(monitor_worker.stop, 3.0)
+        status = await asyncio.to_thread(monitor_worker.get_status)
+        return {"stopped": stopped, **status}
+
+    @fastapi_app.get("/api/monitor/rules")
+    async def api_list_alert_rules(
+        enabled_only: bool = Query(default=False),
+        symbol: str | None = Query(default=None),
+    ):
+        rules = await asyncio.to_thread(
+            list_alert_rules, enabled_only=enabled_only, symbol=symbol
+        )
+        return {"count": len(rules), "rules": rules}
+
+    @fastapi_app.post("/api/monitor/rules")
+    async def api_create_alert_rule(payload: AlertRulePayload):
+        try:
+            return await asyncio.to_thread(
+                create_alert_rule,
+                name=payload.name,
+                symbol=payload.symbol,
+                timeframe=payload.timeframe,
+                feed_type=payload.feed_type,
+                source_ref=payload.source_ref,
+                pattern_type=payload.pattern_type,
+                direction=payload.direction,
+                min_size=payload.min_size,
+                poll_interval_seconds=payload.poll_interval_seconds,
+                notify_channel=payload.notify_channel,
+                enabled=payload.enabled,
+                replay_cursor=payload.replay_cursor,
+            )
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except sqlite3.Error as err:
+            raise HTTPException(status_code=500, detail=f"資料庫錯誤：{err}")
+
+    @fastapi_app.patch("/api/monitor/rules/{rule_id}")
+    async def api_update_alert_rule(rule_id: int, payload: AlertRuleUpdatePayload):
+        updates = payload.model_dump(exclude_none=True)
+        try:
+            updated = await asyncio.to_thread(update_alert_rule, rule_id, updates)
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        if not updated:
+            raise HTTPException(status_code=404, detail="找不到指定的監控規則")
+        return updated
+
+    @fastapi_app.delete("/api/monitor/rules/{rule_id}")
+    async def api_delete_alert_rule(rule_id: int):
+        deleted = await asyncio.to_thread(delete_alert_rule, rule_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="找不到指定的監控規則")
+        return {"deleted": True, "rule_id": rule_id}
+
+    @fastapi_app.post("/api/monitor/rules/{rule_id}/scan")
+    async def api_scan_alert_rule(
+        rule_id: int,
+        advance_replay: bool = Query(default=False),
+    ):
+        try:
+            return await asyncio.to_thread(
+                scan_rule_once, rule_id, advance_replay=advance_replay
+            )
+        except LookupError as err:
+            raise HTTPException(status_code=404, detail=str(err))
+        except Exception as err:
+            raise HTTPException(status_code=500, detail=f"掃描執行失敗：{err}")
+
+    @fastapi_app.get("/api/monitor/alerts")
+    async def api_list_alert_history(
+        rule_id: int | None = Query(default=None),
+        symbol: str | None = Query(default=None),
+        status: str | None = Query(default=None),
+        limit: int = Query(default=100, ge=1, le=500),
+    ):
+        alerts = await asyncio.to_thread(
+            list_alert_history,
+            rule_id=rule_id,
+            symbol=symbol,
+            status=status,
+            limit=limit,
+        )
+        return {"count": len(alerts), "alerts": alerts}
+
+    @fastapi_app.post("/api/monitor/test-alert")
+    async def api_send_test_alert(payload: ManualTestAlertRequest):
+        return await asyncio.to_thread(
+            send_manual_test_alert,
+            message=payload.message,
+            force_simulated=payload.force_simulated,
+        )
 
     return fastapi_app
 

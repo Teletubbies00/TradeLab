@@ -191,3 +191,50 @@ class FVGBacktestRequest(BaseModel):
 
 class LinkStrategyRequest(BaseModel):
     strategy_note_id: int = Field(..., ge=1)
+
+
+class AlertRulePayload(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    symbol: str = Field(..., min_length=1, max_length=32)
+    timeframe: str = Field(default="15m")
+    feed_type: str = Field(default="replay")
+    source_ref: str = Field(default="", max_length=500)
+    pattern_type: str = Field(default="fvg")
+    direction: str = Field(default="ALL")
+    min_size: float = Field(default=0.0, ge=0.0)
+    poll_interval_seconds: int = Field(default=60, ge=5, le=86400)
+    notify_channel: str = Field(default="telegram")
+    enabled: bool = Field(default=True)
+    replay_cursor: int = Field(default=3, ge=3)
+
+
+class AlertRuleUpdatePayload(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    symbol: str | None = Field(default=None, min_length=1, max_length=32)
+    timeframe: str | None = None
+    feed_type: str | None = None
+    source_ref: str | None = Field(default=None, max_length=500)
+    direction: str | None = None
+    min_size: float | None = Field(default=None, ge=0.0)
+    poll_interval_seconds: int | None = Field(default=None, ge=5, le=86400)
+    notify_channel: str | None = None
+    enabled: bool | None = None
+    replay_cursor: int | None = Field(default=None, ge=3)
+
+
+class AlertDraftConfirmRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    symbol: str | None = Field(default=None, min_length=1, max_length=32)
+    timeframe: str | None = None
+    feed_type: str | None = None
+    source_ref: str | None = Field(default=None, max_length=500)
+    direction: str | None = None
+    min_size: float | None = Field(default=None, ge=0.0)
+    poll_interval_seconds: int | None = Field(default=None, ge=5, le=86400)
+    notify_channel: str | None = None
+    enabled: bool | None = None
+
+
+class ManualTestAlertRequest(BaseModel):
+    message: str | None = Field(default=None, max_length=1000)
+    force_simulated: bool = Field(default=False)

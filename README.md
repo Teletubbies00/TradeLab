@@ -136,3 +136,31 @@ podman run --rm `
 - [Web API 規格](docs/API_SPEC.md)
 - [開發紀錄與測試結果](docs/DEVELOPMENT_LOG.md)
 - [Assignment 3 技術與實驗文件](docs/ASSIGNMENT3.md)
+
+
+---
+
+## 6. M6 市場監控與 Telegram Bot 設定說明（繁體中文）
+
+### 1. 建置與啟動 M6 容器
+```powershell
+podman build -t tradelab:v0.4.0-m6 .
+.\scripts\start_web.ps1 -Image tradelab:v0.4.0-m6
+```
+若需傳入 Telegram 設定，可先於 PowerShell 設定環境變數後再執行啟動腳本（勿將真實 Token 寫入 Git 或 `.env.example`）：
+```powershell
+$env:TELEGRAM_BOT_TOKEN="你的_Bot_Token"
+$env:TELEGRAM_CHAT_ID="你的_Chat_ID"
+.\scripts\start_web.ps1 -Image tradelab:v0.4.0-m6
+```
+
+### 2. 建立與取得 Telegram Bot Token 與 Chat ID
+1. 在 Telegram 搜尋 **`@BotFather`**，發送 `/newbot` 並依指示設定機器人名稱與 username，取得 **`TELEGRAM_BOT_TOKEN`**（格式如 `123456789:AAH...`）。
+2. 在 Telegram 搜尋你剛建立的 Bot，點選 **Start**（或傳送任意一則訊息給它，否則 Bot 無法主動發訊息給你）。
+3. 在瀏覽器開啟 `https://api.telegram.org/bot<你的Token>/getUpdates`，於回傳 JSON 中找到 `"chat":{"id": 123456789}`，該數字即為 **`TELEGRAM_CHAT_ID`**。
+4. 若未設定這兩個環境變數，TradeLab 會自動啟用**本地模擬通知（`simulated`）**，所有觸發的 FVG 通知仍會記錄於「市場監控 -> 通知歷史紀錄」，不會漏失測試驗證。
+
+### 3. 行情來源與注意事項
+- **歷史回放（`replay`）**：使用已匯入之 OHLCV 資料集逐步回放，適合離線驗證 FVG 偵測與通知格式。
+- **CSV 輪詢（`polling_csv`）**：定期讀取指定 CSV 檔案並自動排除尾端未收盤 K 線。
+- **Yahoo Finance（`yahoo_finance`）**：公開延遲行情，請輸入 Yahoo 代碼（例如那斯達克期貨 `NQ=F`、黃金期貨 `GC=F`）；預設僅檢查已收盤 K 線，通知僅代表型態成立，不構成交易建議。

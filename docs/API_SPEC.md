@@ -132,3 +132,23 @@
 
 ### `POST /api/backtest/run`、`GET /api/backtest/runs`、`GET /api/backtest/runs/{run_id}`、`GET /api/backtest/runs/{run_id}/export`、`POST /api/backtest/runs/{run_id}/link-strategy`
 - **用途**：執行可設定參數之 FVG 回踩回測、查詢歷史回測、匯出交易明細 CSV 與關聯至 M4 策略研究紀錄（與真實 `trades` 表完全隔離）。
+
+
+---
+
+## 7. 市場監控與 Telegram 通知（M6 新增）
+
+### `POST /api/sessions/{session_id}/alert-drafts/{draft_id}/confirm` 與 `/cancel`
+- **用途**：確認或取消由 `prepare_alert_rule` 產生的 Session 綁定監控規則草稿；確認時才寫入 `alert_rules`，防止跨 Session 確認與重複確認。
+
+### `GET /api/monitor/status`、`POST /api/monitor/worker/start`、`POST /api/monitor/worker/stop`
+- **用途**：查詢背景 `MonitorWorker` 運行狀態、啟用規則數、最後輪詢時間與 Telegram 設定狀態（不回傳 Token），並手動啟動/停止背景監控執行緒。
+
+### `GET /api/monitor/rules`、`POST /api/monitor/rules`、`PATCH /api/monitor/rules/{rule_id}`、`DELETE /api/monitor/rules/{rule_id}`
+- **用途**：市場監控規則 CRUD（支援 `replay`、`polling_csv`、`yahoo_finance` 三種可替換行情來源，以及 `enabled` 啟用/停用切換）。
+
+### `POST /api/monitor/rules/{rule_id}/scan`
+- **用途**：立即掃描指定監控規則一次；`advance_replay=true` 時推進歷史回放游標並以 `FVGPatternDetector` 偵測已收盤 K 線新形成的 FVG。
+
+### `GET /api/monitor/alerts`、`POST /api/monitor/test-alert`
+- **用途**：查詢 FVG 通知歷史（區分 `sent`、`simulated`、`failed`、`delivery_unknown` 與 `is_replay`/`is_synthetic`），以及發送手動測試通知。

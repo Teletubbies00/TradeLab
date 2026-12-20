@@ -105,3 +105,12 @@ TradeLab M4 的個人策略知識庫採用 **SQLite 結構化欄位 + 關鍵字 
 1. **資料結構高度明確**：個人策略與研究紀錄包含明確的商品（`symbol`）、策略名稱（`strategy_name`）、標籤（`tags`）與研究狀態（`status`），結構化查詢比語意相似度檢索更精確且可預期。
 2. **個人研究筆記規模適中**：使用者個人筆記通常在數十至數百筆以內，SQLite `LIKE` 與標籤過濾即可在毫秒內完成，且不增加本機記憶體與容器體積負擔。
 3. **降低錯誤與維持單純性**：無須額外維護 Embedding 模型與向量索引同步，符合課程對「簡單、穩定、容易容器部署」與不依賴複雜架構的原則。
+
+
+---
+
+## 5. M6 市場監控與 Telegram 整合架構
+
+- **可替換行情來源（`MarketDataFeed`）**：統一回傳 `FeedResult`（含 `is_replay`、`is_synthetic`、`delay_info`、`excluded_unclosed_bar`），由 `ReplayFeed`、`PollingCsvFeed`、`YahooFinanceFeed` 共用 `FVGPatternDetector`（嚴格三根已收盤 K 線）。
+- **背景監控與容器生命週期**：`MonitorWorker` 以單例 daemon thread 隨 FastAPI `lifespan` 啟動與安全結束（可透過 `TRADELAB_AUTO_START_MONITOR=false` 關閉自動啟動），依個別規則 `poll_interval_seconds` 與失敗指數退避排程檢查，並以 `threading.Lock` 防止同規則重入。
+- **防重複通知與安全機制**：`alert_history.event_key`（`rule_id|feed_type|symbol|timeframe|formed_time|direction`）採 `UNIQUE` 約束並先寫入 `pending` 再派送，逾時標記 `delivery_unknown` 不盲目重送；`TELEGRAM_BOT_TOKEN` 於所有回傳與日誌全面遮罩。

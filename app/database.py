@@ -391,6 +391,84 @@ def _migration_007_ohlcv_and_backtests(
     """)
 
 
+def _migration_008_market_monitoring_and_alerts(
+    connection: sqlite3.Connection,
+) -> None:
+    """Create alert_rules, alert_history, and alert_rule_drafts tables."""
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS alert_rules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            timeframe TEXT NOT NULL
+                CHECK (timeframe IN ('1m', '5m', '15m', '30m', '1h', '4h', '1d')),
+            feed_type TEXT NOT NULL
+                CHECK (feed_type IN ('replay', 'polling_csv', 'yahoo_finance')),
+            source_ref TEXT DEFAULT '',
+            pattern_type TEXT NOT NULL DEFAULT 'fvg'
+                CHECK (pattern_type IN ('fvg')),
+            direction TEXT NOT NULL DEFAULT 'ALL'
+                CHECK (direction IN ('ALL', 'LONG', 'SHORT')),
+            min_size REAL NOT NULL DEFAULT 0.0 CHECK (min_size >= 0),
+            poll_interval_seconds INTEGER NOT NULL DEFAULT 60 CHECK (poll_interval_seconds >= 5),
+            notify_channel TEXT NOT NULL DEFAULT 'telegram'
+                CHECK (notify_channel IN ('telegram', 'simulated')),
+            enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+            last_baseline_time TEXT,
+            last_checked_at TEXT,
+            last_status TEXT DEFAULT 'idle',
+            last_error TEXT,
+            replay_cursor INTEGER NOT NULL DEFAULT 3,
+            consecutive_errors INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS alert_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            rule_id INTEGER NOT NULL,
+            event_key TEXT NOT NULL UNIQUE,
+            symbol TEXT NOT NULL,
+            timeframe TEXT NOT NULL,
+            feed_type TEXT NOT NULL,
+            is_replay INTEGER NOT NULL DEFAULT 0,
+            is_synthetic INTEGER NOT NULL DEFAULT 0,
+            formed_time TEXT NOT NULL,
+            direction TEXT NOT NULL CHECK (direction IN ('LONG', 'SHORT')),
+            fvg_lower REAL NOT NULL,
+            fvg_upper REAL NOT NULL,
+            fvg_size REAL NOT NULL,
+            fvg_midpoint REAL NOT NULL,
+            message_text TEXT NOT NULL,
+            status TEXT NOT NULL
+                CHECK (status IN ('pending', 'sent', 'failed', 'simulated', 'delivery_unknown')),
+            error_detail TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (rule_id) REFERENCES alert_rules(id) ON DELETE CASCADE
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS alert_rule_drafts (
+            id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'confirmed', 'cancelled')),
+            payload_json TEXT NOT NULL,
+            confirmed_rule_id INTEGER,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE,
+            FOREIGN KEY (confirmed_rule_id) REFERENCES alert_rules(id) ON DELETE SET NULL
+        )
+    """)
+    connection.execute("""
+        CREATE INDEX IF NOT EXISTS idx_alert_history_rule_time
+        ON alert_history(rule_id, created_at DESC)
+    """)
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "001_base_trades", _migration_001_base_trades),
     (2, "002_chat_memory", _migration_002_chat_memory),
@@ -399,6 +477,7 @@ MIGRATIONS: list[tuple[int, str, Any]] = [
     (5, "005_message_feedback", _migration_005_message_feedback),
     (6, "006_strategy_notes_and_drafts", _migration_006_strategy_notes_and_drafts),
     (7, "007_ohlcv_and_backtests", _migration_007_ohlcv_and_backtests),
+    (8, "008_market_monitoring_and_alerts", _migration_008_market_monitoring_and_alerts),
 ]
 
 

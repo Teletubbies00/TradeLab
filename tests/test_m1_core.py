@@ -71,7 +71,7 @@ class TestDatabaseAndMigration(unittest.TestCase):
 
     def test_idempotent_migrations(self):
         applied_first = run_migrations(self.db_path)
-        self.assertEqual(applied_first, [1, 2, 3, 4, 5, 6, 7])
+        self.assertEqual(applied_first, [1, 2, 3, 4, 5, 6, 7, 8])
 
         applied_second = run_migrations(self.db_path)
         self.assertEqual(applied_second, [])
@@ -134,7 +134,7 @@ class TestDatabaseAndMigration(unittest.TestCase):
         conn.close()
 
         applied = run_migrations(self.db_path)
-        self.assertEqual(applied, [1, 2, 3, 4, 5, 6, 7])
+        self.assertEqual(applied, [1, 2, 3, 4, 5, 6, 7, 8])
 
         with open_connection(self.db_path) as verify_conn:
             rows = verify_conn.execute("SELECT * FROM trades").fetchall()

@@ -37,9 +37,8 @@
         <button class="nav-item" data-view="backtest" id="nav-backtest">
           <span>回測實驗室</span>
         </button>
-        <button class="nav-item disabled-nav" data-view="coming-soon" data-feature="市場監控 (M6)">
+        <button class="nav-item" data-view="monitor" id="nav-monitor">
           <span>市場監控</span>
-          <span class="badge-soon">M6</span>
         </button>
         <button class="nav-item" data-view="settings" id="nav-settings">
           <span>系統設定</span>
@@ -417,6 +416,101 @@
             </div>
             <div id="bt-history-list" class="journals-list"></div>
           </div>
+        </div>
+      </section>
+
+      <!-- 視圖 M6：市場監控與 Telegram 通知 -->
+      <section id="view-monitor" class="view">
+        <div class="card">
+          <div class="card-header">
+            <h2>背景監控與 Telegram 通知狀態</h2>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" id="mon-refresh-btn" class="btn btn-secondary btn-sm">重新整理</button>
+              <button type="button" id="mon-worker-start-btn" class="btn btn-primary btn-sm">啟動背景監控</button>
+              <button type="button" id="mon-worker-stop-btn" class="btn btn-ghost btn-sm">停止背景監控</button>
+            </div>
+          </div>
+          <div id="mon-status-grid" class="perf-summary-grid"></div>
+          <div class="help-text" style="margin-top:8px;">
+            註：重啟容器時若 <code>TRADELAB_AUTO_START_MONITOR=true</code>（預設），背景監控會自動恢復；已啟用的外部/CSV 規則依輪詢間隔執行，歷史回放規則僅供手動逐步測試。通知僅代表型態成立，不構成交易建議。
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap;">
+            <input type="text" id="mon-test-msg" class="input-sm" style="flex:1;min-width:220px;" placeholder="選填：自訂測試通知內容" />
+            <label style="display:flex;align-items:center;gap:4px;font-size:12px;">
+              <input type="checkbox" id="mon-test-sim" /> 強制本地模擬
+            </label>
+            <button type="button" id="mon-test-alert-btn" class="btn btn-secondary btn-sm">發送測試通知</button>
+          </div>
+          <div id="mon-test-result" class="help-text" style="margin-top:6px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 id="mon-form-title">新增監控規則</h2>
+            <button type="button" id="mon-reset-form-btn" class="btn btn-ghost btn-sm hidden">取消編輯</button>
+          </div>
+          <input type="hidden" id="mon-edit-id" value="" />
+          <div class="form-grid">
+            <label>規則名稱 <input type="text" id="mon-name" placeholder="例：MNQ 15m 多頭 FVG" /></label>
+            <label>商品代碼 <input type="text" id="mon-symbol" placeholder="例：MNQ 或 NQ=F" /></label>
+            <label>時間週期
+              <select id="mon-timeframe">
+                <option value="1m">1m</option>
+                <option value="5m">5m</option>
+                <option value="15m" selected>15m</option>
+                <option value="30m">30m</option>
+                <option value="1h">1h</option>
+                <option value="4h">4h</option>
+                <option value="1d">1d</option>
+              </select>
+            </label>
+            <label>行情來源
+              <select id="mon-feed-type">
+                <option value="replay">歷史回放 (ReplayFeed)</option>
+                <option value="polling_csv">CSV 輪詢 (PollingCsvFeed)</option>
+                <option value="yahoo_finance">Yahoo Finance (延遲公開行情)</option>
+              </select>
+            </label>
+            <label>來源識別 (Dataset ID / CSV 路徑 / Yahoo 代碼)
+              <input type="text" id="mon-source-ref" placeholder="回放填 Dataset ID；CSV 填路徑；Yahoo 留空或填 NQ=F" />
+            </label>
+            <label>FVG 方向
+              <select id="mon-direction">
+                <option value="ALL">雙向 (ALL)</option>
+                <option value="LONG">多頭 (Bullish)</option>
+                <option value="SHORT">空頭 (Bearish)</option>
+              </select>
+            </label>
+            <label>最小 FVG 大小 <input type="number" id="mon-min-size" value="0" min="0" step="0.25" /></label>
+            <label>輪詢間隔 (秒) <input type="number" id="mon-interval" value="60" min="5" /></label>
+            <label>通知方式
+              <select id="mon-channel">
+                <option value="telegram">Telegram（未設定時自動模擬）</option>
+                <option value="simulated">僅本地模擬通知</option>
+              </select>
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;margin-top:18px;">
+              <input type="checkbox" id="mon-enabled" checked /> 啟用規則
+            </label>
+          </div>
+          <div style="margin-top:10px;display:flex;gap:8px;align-items:center;">
+            <button type="button" id="mon-save-btn" class="btn btn-primary btn-sm">儲存監控規則</button>
+            <span id="mon-form-msg" class="help-text"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>監控規則列表</h2>
+          </div>
+          <div id="mon-rules-list" class="journals-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>通知歷史紀錄</h2>
+          </div>
+          <div id="mon-alerts-list" class="journals-list"></div>
         </div>
       </section>
 

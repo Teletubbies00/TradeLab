@@ -259,6 +259,7 @@
         journals: "交易日誌",
         strategies: "策略研究",
         backtest: "回測實驗室",
+        monitor: "市場監控",
         settings: "系統設定",
       };
       viewTitleEl.textContent = titles[viewName] || "TradeLab";
@@ -267,6 +268,7 @@
       if (viewName === "journals") loadJournals();
       if (viewName === "strategies") loadStrategies();
       if (viewName === "backtest") loadBacktestLab();
+      if (viewName === "monitor") loadMonitorView();
       if (viewName === "settings") refreshSystemStatus();
     }
   }
@@ -413,7 +415,11 @@
 
     const data = await apiFetch(`/api/sessions/${sessionId}/messages`);
     renderMessages(data.messages || []);
-    renderPendingDrafts(data.pending_drafts || [], data.pending_strategy_drafts || []);
+    renderPendingDrafts(
+      data.pending_drafts || [],
+      data.pending_strategy_drafts || [],
+      data.pending_alert_drafts || []
+    );
   }
 
   function downloadTextFile(filename, content) {
@@ -1063,11 +1069,12 @@
   });
 
   // ---- M3：日誌草稿確認卡片、績效摘要與交易日誌管理 ----
-  function renderPendingDrafts(journalDrafts = [], strategyDrafts = []) {
+  function renderPendingDrafts(journalDrafts = [], strategyDrafts = [], alertDrafts = []) {
     pendingDraftsEl.innerHTML = "";
     const hasJournals = journalDrafts && journalDrafts.length > 0;
     const hasStrategies = strategyDrafts && strategyDrafts.length > 0;
-    if (!hasJournals && !hasStrategies) {
+    const hasAlerts = alertDrafts && alertDrafts.length > 0;
+    if (!hasJournals && !hasStrategies && !hasAlerts) {
       pendingDraftsEl.classList.add("hidden");
       return;
     }
@@ -1332,6 +1339,114 @@
         try {
           await apiFetch(
             `/api/sessions/${state.activeSessionId}/strategy-drafts/${item.draft_id}/cancel`,
+            { method: "POST" }
+          );
+          await selectSession(state.activeSessionId);
+        } catch (err) {
+          chatErrorText.textContent = `取消草稿失敗：${err.message}`;
+          chatErrorBanner.classList.remove("hidden");
+          confirmBtn.disabled = false;
+          cancelBtn.disabled = false;
+        }
+      });
+
+      pendingDraftsEl.appendChild(card);
+    });
+
+    (alertDrafts || []).forEach((item) => {
+      const p = item.payload || {};
+      const card = document.createElement("div");
+      card.className = "draft-card";
+      card.innerHTML = `
+        <div class="draft-header">
+          <strong>待確認市場監控規則草稿</strong>
+          <span class="pill pill-warn">尚未寫入監控規則</span>
+        </div>
+        <div class="draft-grid">
+          <label>規則名稱 <input type="text" class="af-name" value="${escapeHtml(p.name || "")}" /></label>
+          <label>商品代碼 <input type="text" class="af-symbol" value="${escapeHtml(p.symbol || "")}" /></label>
+          <label>週期
+            <select class="af-timeframe">
+              ${["1m", "5m", "15m", "30m", "1h", "4h", "1d"]
+                .map((tf) => `<option value="${tf}" ${p.timeframe === tf ? "selected" : ""}>${tf}</option>`)
+                .join("")}
+            </select>
+          </label>
+          <label>FVG 方向
+            <select class="af-direction">
+              <option value="ALL" ${p.direction === "ALL" ? "selected" : ""}>雙向 (ALL)</option>
+              <option value="LONG" ${p.direction === "LONG" ? "selected" : ""}>多頭 (LONG)</option>
+              <option value="SHORT" ${p.direction === "SHORT" ? "selected" : ""}>空頭 (SHORT)</option>
+            </select>
+          </label>
+          <label>行情來源
+            <select class="af-feed">
+              <option value="yahoo_finance" ${p.feed_type === "yahoo_finance" ? "selected" : ""}>Yahoo Finance</option>
+              <option value="polling_csv" ${p.feed_type === "polling_csv" ? "selected" : ""}>CSV 輪詢</option>
+              <option value="replay" ${p.feed_type === "replay" ? "selected" : ""}>歷史回放</option>
+            </select>
+          </label>
+          <label>通知方式
+            <select class="af-channel">
+              <option value="telegram" ${p.notify_channel === "telegram" ? "selected" : ""}>Telegram（未設定自動模擬）</option>
+              <option value="simulated" ${p.notify_channel === "simulated" ? "selected" : ""}>僅本地模擬</option>
+            </select>
+          </label>
+          <label>最小大小 <input type="number" class="af-min-size" value="${escapeHtml(p.min_size ?? 0)}" min="0" step="0.25" /></label>
+          <label>輪詢秒數 <input type="number" class="af-interval" value="${escapeHtml(p.poll_interval_seconds ?? 60)}" min="5" /></label>
+          <label>來源識別 <input type="text" class="af-source" value="${escapeHtml(p.source_ref || "")}" /></label>
+        </div>
+        <label class="full-label">原始需求
+          <textarea class="draft-raw-box" rows="2" readonly>${escapeHtml(p.raw_text || "")}</textarea>
+        </label>
+        <div class="draft-actions">
+          <button type="button" class="btn btn-ghost btn-sm af-cancel-btn">取消草稿</button>
+          <button type="button" class="btn btn-primary btn-sm af-confirm-btn">確認啟用監控規則</button>
+        </div>
+      `;
+
+      const confirmBtn = card.querySelector(".af-confirm-btn");
+      const cancelBtn = card.querySelector(".af-cancel-btn");
+
+      confirmBtn.addEventListener("click", async () => {
+        confirmBtn.disabled = true;
+        cancelBtn.disabled = true;
+        const overrides = {
+          name: card.querySelector(".af-name").value.trim(),
+          symbol: card.querySelector(".af-symbol").value.trim(),
+          timeframe: card.querySelector(".af-timeframe").value,
+          direction: card.querySelector(".af-direction").value,
+          feed_type: card.querySelector(".af-feed").value,
+          notify_channel: card.querySelector(".af-channel").value,
+          min_size: Number(card.querySelector(".af-min-size").value || 0),
+          poll_interval_seconds: Number(card.querySelector(".af-interval").value || 60),
+          source_ref: card.querySelector(".af-source").value.trim(),
+        };
+        try {
+          const res = await apiFetch(
+            `/api/sessions/${state.activeSessionId}/alert-drafts/${item.draft_id}/confirm`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(overrides),
+            }
+          );
+          chatStatusHint.textContent = `已正式建立監控規則 #${res.rule.id}`;
+          await selectSession(state.activeSessionId);
+        } catch (err) {
+          chatErrorText.textContent = `確認監控規則失敗：${err.message}`;
+          chatErrorBanner.classList.remove("hidden");
+          confirmBtn.disabled = false;
+          cancelBtn.disabled = false;
+        }
+      });
+
+      cancelBtn.addEventListener("click", async () => {
+        confirmBtn.disabled = true;
+        cancelBtn.disabled = true;
+        try {
+          await apiFetch(
+            `/api/sessions/${state.activeSessionId}/alert-drafts/${item.draft_id}/cancel`,
             { method: "POST" }
           );
           await selectSession(state.activeSessionId);
@@ -2249,6 +2364,253 @@
       listEl.appendChild(card);
     });
   }
+
+  // ---- M6：市場監控與 Telegram 通知 ----
+  async function loadMonitorView() {
+    try {
+      const [statusData, rulesData, alertsData] = await Promise.all([
+        apiFetch("/api/monitor/status"),
+        apiFetch("/api/monitor/rules"),
+        apiFetch("/api/monitor/alerts?limit=50"),
+      ]);
+      renderMonitorStatus(statusData);
+      renderMonitorRules(rulesData.rules || []);
+      renderAlertHistory(alertsData.alerts || []);
+    } catch (err) {
+      const listEl = document.getElementById("mon-rules-list");
+      if (listEl) listEl.innerHTML = `<div class="error-banner">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function renderMonitorStatus(status) {
+    const grid = document.getElementById("mon-status-grid");
+    if (!grid) return;
+    const tg = status.telegram || {};
+    const tgLabel = tg.configured
+      ? `已設定 (${escapeHtml(tg.chat_id_masked || "***")})`
+      : "未設定 Token（使用本地模擬通知）";
+    const items = [
+      { label: "背景監控 Worker", value: status.running ? "運行中" : "已停止" },
+      { label: "啟用中規則", value: `${status.enabled_rules} / ${status.total_rules}` },
+      { label: "最後輪詢檢查", value: status.last_loop_at || "尚未執行" },
+      { label: "Telegram 狀態", value: tgLabel },
+    ];
+    grid.innerHTML = items
+      .map(
+        (item) => `
+      <div class="stat-item">
+        <div class="stat-label">${escapeHtml(item.label)}</div>
+        <div class="stat-value" style="font-size:14px;">${escapeHtml(item.value)}</div>
+      </div>
+    `
+      )
+      .join("");
+  }
+
+  function resetMonitorForm() {
+    document.getElementById("mon-edit-id").value = "";
+    document.getElementById("mon-form-title").textContent = "新增監控規則";
+    document.getElementById("mon-reset-form-btn").classList.add("hidden");
+    document.getElementById("mon-name").value = "";
+    document.getElementById("mon-symbol").value = "";
+    document.getElementById("mon-timeframe").value = "15m";
+    document.getElementById("mon-feed-type").value = "replay";
+    document.getElementById("mon-source-ref").value = "";
+    document.getElementById("mon-direction").value = "ALL";
+    document.getElementById("mon-min-size").value = "0";
+    document.getElementById("mon-interval").value = "60";
+    document.getElementById("mon-channel").value = "telegram";
+    document.getElementById("mon-enabled").checked = true;
+  }
+
+  function renderMonitorRules(rules) {
+    const listEl = document.getElementById("mon-rules-list");
+    if (!listEl) return;
+    listEl.innerHTML = "";
+    if (!rules.length) {
+      listEl.innerHTML = '<div class="empty-hint">尚未建立任何市場監控規則。可在上方新增或透過 AI 交易助理建立草稿。</div>';
+      return;
+    }
+    rules.forEach((r) => {
+      const card = document.createElement("div");
+      card.className = "journal-card";
+      const scanBtnLabel = r.feed_type === "replay" ? "回放下一根 K 線並掃描" : "立即掃描一次";
+      const statusBadge = r.enabled
+        ? '<span class="pill pill-ok">啟用中</span>'
+        : '<span class="pill pill-muted">已停用</span>';
+      card.innerHTML = `
+        <div class="journal-card-head">
+          <div>
+            <strong>#${r.id} ${escapeHtml(r.name)}</strong>
+            ${statusBadge}
+            <span class="pill">${escapeHtml(r.feed_type)}</span>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-xs mon-scan-btn">${scanBtnLabel}</button>
+            <button type="button" class="btn btn-secondary btn-xs mon-toggle-btn">${r.enabled ? "停用" : "啟用"}</button>
+            <button type="button" class="btn btn-secondary btn-xs mon-edit-btn">編輯</button>
+            <button type="button" class="btn btn-ghost btn-xs mon-del-btn">刪除</button>
+          </div>
+        </div>
+        <div class="help-text">
+          商品：${escapeHtml(r.symbol)} | 週期：${escapeHtml(r.timeframe)} | 方向：${escapeHtml(r.direction)} | 最小大小：${r.min_size} | 通知：${escapeHtml(r.notify_channel)} | 來源：${escapeHtml(r.source_ref || "(預設)")}
+        </div>
+        <div class="help-text">
+          狀態：${escapeHtml(r.last_status || "idle")} | 最後檢查：${escapeHtml(r.last_checked_at || "無")} | 基準時間：${escapeHtml(r.last_baseline_time || "未設定")}
+          ${r.feed_type === "replay" ? ` | 回放進度：第 ${r.replay_cursor} 根` : ""}
+          ${r.last_error ? ` | <span style="color:var(--danger);">錯誤：${escapeHtml(r.last_error)}</span>` : ""}
+        </div>
+      `;
+
+      card.querySelector(".mon-scan-btn").addEventListener("click", async () => {
+        const adv = r.feed_type === "replay" ? "true" : "false";
+        const res = await apiFetch(`/api/monitor/rules/${r.id}/scan?advance_replay=${adv}`, {
+          method: "POST",
+        });
+        document.getElementById("mon-form-msg").textContent =
+          `規則 #${r.id} 掃描完成（${res.status}），新通知：${(res.new_alerts || []).length} 則`;
+        await loadMonitorView();
+      });
+
+      card.querySelector(".mon-toggle-btn").addEventListener("click", async () => {
+        await apiFetch(`/api/monitor/rules/${r.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: !r.enabled }),
+        });
+        await loadMonitorView();
+      });
+
+      card.querySelector(".mon-edit-btn").addEventListener("click", () => {
+        document.getElementById("mon-edit-id").value = String(r.id);
+        document.getElementById("mon-form-title").textContent = `編輯監控規則 #${r.id}`;
+        document.getElementById("mon-reset-form-btn").classList.remove("hidden");
+        document.getElementById("mon-name").value = r.name;
+        document.getElementById("mon-symbol").value = r.symbol;
+        document.getElementById("mon-timeframe").value = r.timeframe;
+        document.getElementById("mon-feed-type").value = r.feed_type;
+        document.getElementById("mon-source-ref").value = r.source_ref || "";
+        document.getElementById("mon-direction").value = r.direction;
+        document.getElementById("mon-min-size").value = String(r.min_size);
+        document.getElementById("mon-interval").value = String(r.poll_interval_seconds);
+        document.getElementById("mon-channel").value = r.notify_channel;
+        document.getElementById("mon-enabled").checked = Boolean(r.enabled);
+      });
+
+      card.querySelector(".mon-del-btn").addEventListener("click", () => {
+        openConfirmModal(
+          "刪除監控規則",
+          `確定要刪除監控規則 #${r.id}「${r.name}」嗎？其通知歷史也會一併移除。`,
+          async () => {
+            await apiFetch(`/api/monitor/rules/${r.id}`, { method: "DELETE" });
+            await loadMonitorView();
+          }
+        );
+      });
+
+      listEl.appendChild(card);
+    });
+  }
+
+  function renderAlertHistory(alerts) {
+    const listEl = document.getElementById("mon-alerts-list");
+    if (!listEl) return;
+    listEl.innerHTML = "";
+    if (!alerts.length) {
+      listEl.innerHTML = '<div class="empty-hint">尚無型態通知歷史紀錄。</div>';
+      return;
+    }
+    alerts.forEach((a) => {
+      const card = document.createElement("div");
+      card.className = "journal-card";
+      const statusPill =
+        a.status === "sent"
+          ? '<span class="pill pill-ok">Telegram 已發送</span>'
+          : a.status === "simulated"
+          ? '<span class="pill pill-warn">本地模擬通知</span>'
+          : `<span class="pill pill-danger">${escapeHtml(a.status)}</span>`;
+      const modeTag = a.is_replay
+        ? '<span class="pill">歷史回放</span>'
+        : a.is_synthetic
+        ? '<span class="pill">合成資料</span>'
+        : '<span class="pill">外部行情</span>';
+      card.innerHTML = `
+        <div class="journal-card-head">
+          <div>
+            <strong>#${a.id} ${escapeHtml(a.symbol)} ${escapeHtml(a.timeframe)} ${escapeHtml(a.direction)} FVG</strong>
+            ${statusPill}
+            ${modeTag}
+          </div>
+          <span class="help-text">${escapeHtml(a.created_at)}</span>
+        </div>
+        <div class="help-text">
+          成立時間：${escapeHtml(a.formed_time)} | 區間：${a.fvg_lower} ~ ${a.fvg_upper} (大小 ${a.fvg_size}, 50%: ${a.fvg_midpoint})
+          ${a.error_detail ? ` | 備註：${escapeHtml(a.error_detail)}` : ""}
+        </div>
+        <pre style="white-space:pre-wrap;font-size:12px;margin:6px 0 0;color:var(--text-muted);">${escapeHtml(a.message_text)}</pre>
+      `;
+      listEl.appendChild(card);
+    });
+  }
+
+  document.getElementById("mon-refresh-btn")?.addEventListener("click", loadMonitorView);
+  document.getElementById("mon-worker-start-btn")?.addEventListener("click", async () => {
+    await apiFetch("/api/monitor/worker/start", { method: "POST" });
+    await loadMonitorView();
+  });
+  document.getElementById("mon-worker-stop-btn")?.addEventListener("click", async () => {
+    await apiFetch("/api/monitor/worker/stop", { method: "POST" });
+    await loadMonitorView();
+  });
+  document.getElementById("mon-test-alert-btn")?.addEventListener("click", async () => {
+    const msg = document.getElementById("mon-test-msg").value.trim();
+    const forceSim = document.getElementById("mon-test-sim").checked;
+    const res = await apiFetch("/api/monitor/test-alert", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: msg || null, force_simulated: forceSim }),
+    });
+    document.getElementById("mon-test-result").textContent =
+      `測試結果：status=${res.status}${res.error ? `（${res.error}）` : ""}`;
+  });
+  document.getElementById("mon-reset-form-btn")?.addEventListener("click", resetMonitorForm);
+  document.getElementById("mon-save-btn")?.addEventListener("click", async () => {
+    const msgEl = document.getElementById("mon-form-msg");
+    const editId = document.getElementById("mon-edit-id").value.trim();
+    const payload = {
+      name: document.getElementById("mon-name").value.trim(),
+      symbol: document.getElementById("mon-symbol").value.trim(),
+      timeframe: document.getElementById("mon-timeframe").value,
+      feed_type: document.getElementById("mon-feed-type").value,
+      source_ref: document.getElementById("mon-source-ref").value.trim(),
+      direction: document.getElementById("mon-direction").value,
+      min_size: Number(document.getElementById("mon-min-size").value || 0),
+      poll_interval_seconds: Number(document.getElementById("mon-interval").value || 60),
+      notify_channel: document.getElementById("mon-channel").value,
+      enabled: document.getElementById("mon-enabled").checked,
+    };
+    try {
+      if (editId) {
+        await apiFetch(`/api/monitor/rules/${editId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        msgEl.textContent = `已更新監控規則 #${editId}`;
+      } else {
+        const created = await apiFetch("/api/monitor/rules", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        msgEl.textContent = `已建立監控規則 #${created.id}`;
+      }
+      resetMonitorForm();
+      await loadMonitorView();
+    } catch (err) {
+      msgEl.textContent = `儲存失敗：${err.message}`;
+    }
+  });
 
   // 初始化啟動
   (async function init() {

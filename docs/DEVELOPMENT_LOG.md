@@ -226,3 +226,37 @@
 - **真實瀏覽器整合測試（`http://127.0.0.1:18083`，合成 DB `m5_integration_test.db`）**：
   - Web UI 全數通過：匯入 24 根 MNQ 15m 合成資料、FVG 研究（9 筆 FVG、2 筆截尾、SVG K 線圖）、FVG 回測（6 筆交易、勝率 33.33%、淨損益 37、Expectancy 6.17、PF 2.61、歧義 4 筆）、重啟容器後 `datasets: 1, bars: 24, backtest_runs: 1` 完整持久化。
   - 聊天實測：`ES 15m` 缺資料誠實回報通過；無指定商品回測正確呼叫 `run_fvg_backtest` 但模型猜測 `TWNK`；FVG 研究提問觸發 `run_fvg_research` 後重複呼叫 `query_backtest_runs` 觸發 5 步上限。
+
+
+---
+
+## 2026-12-20 — Milestone 6（M6）：市場行情監控、FVG 型態通知與 Telegram 整合（v0.4.0-m6）
+
+### 1. M5 Checkpoint 保存
+- 建立 M5 Checkpoint Commit `edc716c`（`M5：完成歷史行情管理、FVG 型態研究與策略回測（v0.4.0-m5）`）與本機 Tag `v0.4.0-m5`。
+
+### 2. M6 完成項目
+- **資料庫 Migration 8（`app/database.py`）**：新增 `alert_rules`、`alert_history`（含唯一鍵 `event_key` 防重複通知）與 `alert_rule_drafts`。
+- **可替換行情來源（`app/services/market_feeds.py`）**：
+  - `MarketDataFeed` 抽象介面與 `FeedResult`（標記 `is_replay`、`is_synthetic`、`delay_info`、`excluded_unclosed_bar`）。
+  - `ReplayFeed`：依 `replay_cursor` 逐步回放已匯入 OHLCV。
+  - `PollingCsvFeed`：輪詢本地行情 CSV，排除尾端未確認收盤 K 線。
+  - `YahooFinanceFeed`：串接公開 Yahoo Finance chart API（含延遲標記與未收盤 K 線排除），錯誤時降級記錄。
+- **Telegram Bot 與背景監控（`app/services/telegram_service.py`、`app/services/monitor_service.py`）**：
+  - 環境變數 `TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`（Token 全面遮罩不外洩）；未設定時自動降級為 `simulated`，請求逾時標記為 `delivery_unknown`（不盲目重送）。
+  - `scan_rule_once()` 具單規則鎖與首次啟動基準時間（避免大量歷史 FVG 洗版），並以 `rule_id|feed_type|symbol|timeframe|formed_time|direction` 去重。
+  - `MonitorWorker` 單例背景執行緒（支援 `TRADELAB_AUTO_START_MONITOR` 控制重啟自動恢復與錯誤指數退避）。
+- **Agent Tools（`app/tools/monitor_tools.py`）與 Web UI（`app/static/`）**：
+  - 新增 `query_monitor_rules_and_status`、`query_alert_history`、`prepare_alert_rule`（僅建立待確認草稿）。
+  - 開放左側「市場監控」頁面，並於聊天區渲染「待確認市場監控規則草稿」卡片。
+
+### 3. M6 測試與驗證結果
+- **自動化單元與 API 測試（`test_m1_core.py` ~ `test_m6_monitor_alerts.py`）**：
+  - 本機：**43/43 通過**（`4.006s`）；Podman `tradelab:v0.4.0-m6`：**43/43 通過**（`2.463s`）。
+- **Yahoo Finance 容器內實際請求**：以 `NQ=F`、`15m` 實測取得 `345` 根已收盤 K 線（`status=ok`, `latest=2026-12-18 21:45:00`）。
+- **12 題真實 Qwen3 8B Benchmark（`tests/results/v0.4.0-m6_qwen3_8b.json`）**：
+  - 工具總數增至 19 個後，`qwen3:8b` 工具選擇退化加劇（T01~T04 未呼叫工具直接計算，T05~T07 誤稱無查詢工具，T08~T12 誤選 `query_backtest_runs`），已如實保留結果供 M7 統一實作意圖路由與工具子集選擇。
+- **真實瀏覽器與容器重啟持久化實測（`http://127.0.0.1:18084`，合成 DB `m6_integration_test.db`）**：
+  - 匯入 24 根合成 MNQ 15m 資料、手動測試通知回傳 `status=simulated`、建立回放規則並推進回放觸發 1 則 `歷史回放 / 本地模擬通知` FVG 通知。
+  - 聊天輸入「幫我監控 MNQ 15 分 K 的多頭 FVG，成立後用 Telegram 通知我。」，`qwen3:8b` 正確呼叫 `prepare_alert_rule` 並渲染草稿確認卡片，確認後正式建立規則 #2；重啟容器後規則與通知歷史完整保留。
+  - 實測發現：未提供真實 Telegram Token，因此真實 Telegram 送達尚待使用者填入環境變數後驗證；Yahoo Finance 若傳入 `MNQ`（未加 `=F`）回傳 `insufficient_bars`。
