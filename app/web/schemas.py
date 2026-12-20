@@ -34,6 +34,7 @@ class SessionResponse(BaseModel):
 
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=4000)
+    regenerate: bool = Field(default=False)
 
     @field_validator("message")
     @classmethod
@@ -42,6 +43,10 @@ class ChatRequest(BaseModel):
         if not cleaned:
             raise ValueError("訊息內容不能為空")
         return cleaned
+
+
+class MessageFeedbackRequest(BaseModel):
+    rating: str = Field(..., pattern="^(up|down|none)$")
 
 
 class ChatTraceStep(BaseModel):
@@ -57,6 +62,43 @@ class ChatResponse(BaseModel):
     elapsed_seconds: float
     tool_calls: list[str]
     steps: list[ChatTraceStep]
+    drafts: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class JournalPayload(BaseModel):
+    journal_type: str = Field(default="single_trade")
+    title: str | None = Field(default=None, max_length=200)
+    journal_date: str | None = Field(default=None)
+    raw_text: str = Field(..., min_length=1, max_length=10000)
+    summary: str | None = Field(default="", max_length=2000)
+    symbol: str | None = Field(default=None, max_length=32)
+    strategy_name: str | None = Field(default=None, max_length=100)
+    entry_reason: str | None = Field(default=None, max_length=2000)
+    exit_reason: str | None = Field(default=None, max_length=2000)
+    emotion_state: str | None = Field(default=None, max_length=200)
+    followed_rules: str = Field(default="unknown")
+    mistakes: list[str] = Field(default_factory=list)
+    reflection: str | None = Field(default=None, max_length=4000)
+    tags: list[str] = Field(default_factory=list)
+    trade_ids: list[int] = Field(default_factory=list)
+
+
+class JournalUpdatePayload(BaseModel):
+    journal_type: str | None = None
+    title: str | None = Field(default=None, max_length=200)
+    journal_date: str | None = None
+    raw_text: str | None = Field(default=None, max_length=10000)
+    summary: str | None = Field(default=None, max_length=2000)
+    symbol: str | None = Field(default=None, max_length=32)
+    strategy_name: str | None = Field(default=None, max_length=100)
+    entry_reason: str | None = Field(default=None, max_length=2000)
+    exit_reason: str | None = Field(default=None, max_length=2000)
+    emotion_state: str | None = Field(default=None, max_length=200)
+    followed_rules: str | None = None
+    mistakes: list[str] | None = None
+    reflection: str | None = Field(default=None, max_length=4000)
+    tags: list[str] | None = None
+    trade_ids: list[int] | None = None
 
 
 class SystemStatusResponse(BaseModel):

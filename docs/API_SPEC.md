@@ -1,4 +1,4 @@
-# TradeLab AI Agent — Web API 規格（v0.4.0-m2）
+# TradeLab AI Agent — Web API 規格（v0.4.1-m3）
 
 > 基底位址：`http://127.0.0.1:8000`（僅限本機存取，寫入端點啟用 Origin 來源檢查，拒絕非本機跨來源請求）。
 
@@ -72,3 +72,32 @@
   - `sort_dir`（`asc` 或 `desc`）
   - `page`（預設 1）、`page_size`（1~100，預設 20）
 - **回應欄位**：`items`, `total`, `page`, `page_size`, `total_pages`, `available_symbols`。
+
+---
+
+## 4. 交易日誌、草稿確認與分析（M3 新增）
+
+### `POST /api/sessions/{session_id}/drafts/{draft_id}/confirm`
+- **用途**：使用者確認後將 Session 綁定之草稿正式寫入 `trade_journals` 與 `journal_trade_links`（支援傳入修改後欄位與 `trade_ids`）。
+- **安全性**：驗證 `draft.session_id == session_id`（不符回傳 `403`）、已取消草稿回傳 `400`、重複確認採冪等回傳（`already_confirmed: true`），不重複建檔。
+
+### `POST /api/sessions/{session_id}/drafts/{draft_id}/cancel`
+- **用途**：取消未確認的日誌草稿（`403` 若跨 Session）。
+
+### `GET /api/trades/candidates`
+- **用途**：依 `symbol`、`date`、`side`、`min_pnl`、`max_pnl`、`trade_id` 搜尋候選關聯交易。
+
+### `GET /api/journals` / `POST /api/journals` / `GET /api/journals/{id}` / `PATCH /api/journals/{id}` / `DELETE /api/journals/{id}`
+- **用途**：已確認交易日誌 CRUD、多筆交易關聯（原子性驗證 `trade_ids`）與篩選（`symbol`、`journal_type`、`followed_rules`、`strategy_name`、`tag`、`mistake`、`date_from`、`date_to`）。
+
+### `GET /api/analytics/performance`
+- **用途**：回傳客觀績效指標（勝率、總淨損益、平均獲利/虧損、Expectancy、Profit Factor、最大回撤、最大連續勝敗）及依商品、方向、進場小時之分組統計。
+
+### `GET /api/analytics/behavior`
+- **用途**：回傳主觀日誌統計、常見錯誤排行、規則遵守績效比較（排除 `unknown` 與衝突分類、不重複計算同一交易）及連續虧損後續行為。
+
+### `POST /api/sessions/{session_id}/chat/stream`（v0.4.1-m3 新增）
+- **用途**：以 SSE（`text/event-stream`）串流真實後端處理狀態（`event: status`）與最終結果（`event: result` / `event: error`），並支援 `regenerate: true`（停用日誌草稿寫入工具）。
+
+### `POST /api/sessions/{session_id}/messages/{message_id}/feedback`（v0.4.1-m3 新增）
+- **用途**：儲存或清除 AI 回覆的讚/倒讚評價（`rating: "up" | "down" | "none"`）至 `message_feedback` 資料表。

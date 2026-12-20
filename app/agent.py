@@ -44,6 +44,28 @@ SYSTEM_PROMPT = (
     "如果工具回傳錯誤，應說明錯誤原因。"
     "所有交易統計與計算結果必須依據工具回傳值。"
     "不得捏造交易資料或計算結果。"
+    "資料庫中的 net_pnl、總淨損益、平均獲利、平均虧損與最大回撤皆為無單位原始數值，"
+    "回答時必須直接呈現原始數字，嚴禁自行加上「美元」、「USD」、「元」、「點」或任何幣別單位。"
+    "當使用者想透過自然語言記錄交易想法、單筆/每日日誌或反思時，"
+    "若使用者明確表示「暫時不要關聯任何交易」，則直接呼叫 prepare_trade_journal 並將 trade_ids 留空；"
+    "否則若提及商品或日期可先呼叫 search_candidate_trades 查詢候選交易，"
+    "再呼叫 prepare_trade_journal 建立日誌草稿。"
+    "擷取欄位時必須嚴格區分「操作指令」（如：不要關聯交易）與「交易事實」；"
+    "未提及出場理由時 exit_reason 必須省略，不得把操作指令填入出場理由；"
+    "若使用者明確提及策略（如 FVG 回踩）與錯誤（如提前進場），應填入 strategy_name 與 mistakes；"
+    "是否遵守規則未明確提及時必須設為 unknown。"
+    "當使用者詢問已儲存日誌時，使用 query_trade_journals。"
+    "當使用者詢問進階交易績效（期望值、Profit Factor、最大回撤、時段或方向表現）時，"
+    "使用 analyze_trade_performance。"
+    "當使用者詢問交易錯誤、規則遵守比較或需要結合交易紀錄與日誌進行個人化診斷時，"
+    "使用 analyze_journal_behavior 或 diagnose_trading_issues。"
+    "撰寫診斷回答時必須遵守以下事實一致性規則："
+    "1) 優先直接使用工具回傳的 verified_summary_markdown 與 overall 數值，不得將總淨損益誤寫為平均獲利或期望值；"
+    "2) 必須準確標示分析範圍（例如 scope_label 為全部交易時，不得誤寫成單一商品）；"
+    "3) 必須嚴格區分「日誌篇數」與「已關聯交易筆數」；若 can_compare_rule_compliance 為 false，必須明確說明目前無已關聯交易因此無法比較規則遵守績效，絕不可將未關聯日誌的交易歸類為未遵守規則；"
+    "4) 必須明確區分「客觀統計事實」、「使用者自述行為」、「待驗證假設」與「資料不足無法判斷的問題」；"
+    "5) 不得因少數交易均獲利就宣稱策略極為成功，不得過度稱讚，也不得將統計相關性宣稱為因果關係。"
+    "本系統不提供即時買賣建議或自動下單。"
 )
 
 
@@ -91,6 +113,7 @@ class AgentRunResult:
     messages: list[dict[str, Any]]
     new_messages: list[dict[str, Any]]
     session_id: str | None = None
+    drafts: list[dict[str, Any]] = field(default_factory=list)
 
     def to_trace_dicts(self) -> list[dict[str, Any]]:
         return [asdict(step) for step in self.steps]
@@ -193,6 +216,7 @@ def execute_agent(
     max_steps: int | None = None,
     history_limit: int | None = None,
     confirmed_tools: set[str] | None = None,
+    progress_callback: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> AgentRunResult:
     """Execute one user turn with multi-turn history and structured tracing."""
     if not isinstance(user_input, str) or not user_input.strip():
@@ -239,7 +263,26 @@ def execute_agent(
 
     steps_trace: list[AgentStepTrace] = []
     all_tool_names: list[str] = []
+    created_drafts: list[dict[str, Any]] = []
+    verified_diagnosis_md: str | None = None
     confirmed_set = confirmed_tools or set()
+
+    TOOL_STATUS_LABELS = {
+        "get_trade_statistics": "正在查詢交易紀錄...",
+        "analyze_trade_performance": "正在查詢交易紀錄...",
+        "search_candidate_trades": "正在查詢交易紀錄...",
+        "calculate_win_rate": "正在計算勝率...",
+        "query_trade_journals": "正在分析交易日誌...",
+        "analyze_journal_behavior": "正在分析交易日誌...",
+        "prepare_trade_journal": "正在整理交易日誌草稿...",
+        "diagnose_trading_issues": "正在分析交易紀錄與日誌...",
+    }
+
+    def _emit_status(msg: str) -> None:
+        if progress_callback is not None:
+            progress_callback("status", {"message": msg})
+
+    _emit_status("正在處理問題...")
 
     for step_index in range(1, active_max_steps + 1):
         if chat_fn is not None:
@@ -260,6 +303,13 @@ def execute_agent(
         if not raw_tool_calls:
             steps_trace.append(step_trace)
             answer = message.get("content", "") or ""
+            if (
+                verified_diagnosis_md
+                and "### 客觀交易統計摘要" not in answer
+            ):
+                answer = f"{verified_diagnosis_md}\n\n---\n\n{answer}"
+                message["content"] = answer
+
             run_result = AgentRunResult(
                 answer=answer,
                 steps=steps_trace,
@@ -268,6 +318,7 @@ def execute_agent(
                 messages=messages,
                 new_messages=new_messages,
                 session_id=session_id,
+                drafts=created_drafts,
             )
             if session_id is not None:
                 _persist_turn_messages(
@@ -282,6 +333,7 @@ def execute_agent(
             function = tool_call["function"]
             name = function["name"]
             raw_arguments = function.get("arguments", {})
+            _emit_status(TOOL_STATUS_LABELS.get(name, f"正在執行 {name}..."))
 
             error_text: str | None = None
             parsed_arguments: dict[str, Any] = {}
@@ -298,7 +350,22 @@ def execute_agent(
                     name,
                     parsed_arguments,
                     confirmed=name in confirmed_set,
+                    context={
+                        "session_id": session_id,
+                        "db_path": db_path,
+                        "raw_user_input": user_input,
+                    },
                 )
+                if isinstance(observation, dict) and observation.get("draft_id"):
+                    created_drafts.append(observation)
+                if (
+                    name == "diagnose_trading_issues"
+                    and isinstance(observation, dict)
+                    and observation.get("verified_summary_markdown")
+                ):
+                    verified_diagnosis_md = str(
+                        observation["verified_summary_markdown"]
+                    )
             except (
                 ValueError,
                 TypeError,
@@ -330,6 +397,7 @@ def execute_agent(
             messages.append(tool_message)
             new_messages.append(tool_message)
 
+        _emit_status("正在整理回答...")
         steps_trace.append(step_trace)
 
     raise RuntimeError("Agent 超過最大執行步數")

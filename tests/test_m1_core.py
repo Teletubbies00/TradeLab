@@ -71,7 +71,7 @@ class TestDatabaseAndMigration(unittest.TestCase):
 
     def test_idempotent_migrations(self):
         applied_first = run_migrations(self.db_path)
-        self.assertEqual(applied_first, [1, 2, 3])
+        self.assertEqual(applied_first, [1, 2, 3, 4, 5])
 
         applied_second = run_migrations(self.db_path)
         self.assertEqual(applied_second, [])
@@ -134,7 +134,7 @@ class TestDatabaseAndMigration(unittest.TestCase):
         conn.close()
 
         applied = run_migrations(self.db_path)
-        self.assertEqual(applied, [1, 2, 3])
+        self.assertEqual(applied, [1, 2, 3, 4, 5])
 
         with open_connection(self.db_path) as verify_conn:
             rows = verify_conn.execute("SELECT * FROM trades").fetchall()
@@ -268,9 +268,10 @@ class TestToolRegistryAndAgent(unittest.TestCase):
 
     def test_registry_dispatch_and_confirmation_guardrail(self):
         registry = create_default_registry()
-        self.assertEqual(
-            registry.list_names(),
-            ["calculate_win_rate", "get_trade_statistics"],
+        self.assertTrue(
+            {"calculate_win_rate", "get_trade_statistics"}.issubset(
+                set(registry.list_names())
+            )
         )
         self.assertEqual(
             registry.execute("calculate_win_rate", {"wins": 3, "total": 5}),

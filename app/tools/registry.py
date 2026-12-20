@@ -15,6 +15,7 @@ class ToolSpec:
     parameters: dict[str, Any]
     handler: Callable[..., Any]
     requires_confirmation: bool = False
+    pass_context: bool = False
 
     def to_ollama_schema(self) -> dict[str, Any]:
         return {
@@ -83,4 +84,6 @@ class ToolRegistry:
         if unexpected:
             raise ValueError(f"包含未定義的參數：{', '.join(unexpected)}")
 
+        if spec.pass_context:
+            return spec.handler(_context=context or {}, **parsed_args)
         return spec.handler(**parsed_args)

@@ -98,6 +98,7 @@ def get_trade_statistics(
         "breakeven": row["breakeven"],
         "net_pnl": round(row["net_pnl"], 2),
         "win_rate": round(wins / total * 100, 2) if total > 0 else None,
+        "unit_note": "net_pnl 為無單位原始數值，回答時請直接呈現數字，勿自行加上美元、元或點等單位。",
     }
 
 

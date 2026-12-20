@@ -1,0 +1,234 @@
+from typing import Any
+
+from app.services.journal_service import (
+    create_journal_draft,
+    list_journals,
+    search_candidate_trades as svc_search_candidate_trades,
+)
+from app.tools.registry import ToolSpec
+
+
+def search_candidate_trades(
+    symbol: str | None = None,
+    date: str | None = None,
+    side: str | None = None,
+    min_pnl: float | None = None,
+    max_pnl: float | None = None,
+    trade_id: int | None = None,
+    limit: int = 10,
+) -> dict[str, Any]:
+    """Search objective trades in SQLite to help link a journal entry."""
+    trades = svc_search_candidate_trades(
+        symbol=symbol,
+        date=date,
+        side=side,
+        min_pnl=min_pnl,
+        max_pnl=max_pnl,
+        trade_id=trade_id,
+        limit=limit,
+    )
+    return {
+        "count": len(trades),
+        "trades": trades,
+        "note": (
+            "若有多筆候選交易且無法唯一確定，不得擅自挑選，"
+            "請將候選清單交由使用者於確認卡片中選擇。"
+        ),
+    }
+
+
+def prepare_trade_journal(
+    raw_text: str,
+    journal_type: str = "single_trade",
+    title: str | None = None,
+    journal_date: str | None = None,
+    symbol: str | None = None,
+    strategy_name: str | None = None,
+    entry_reason: str | None = None,
+    exit_reason: str | None = None,
+    emotion_state: str | None = None,
+    followed_rules: str = "unknown",
+    mistakes: list[str] | None = None,
+    reflection: str | None = None,
+    tags: list[str] | None = None,
+    trade_ids: list[int] | None = None,
+    summary: str | None = None,
+    *,
+    _context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Generate a pending trade journal draft for user confirmation (never writes to trade_journals)."""
+    ctx = _context or {}
+    session_id = ctx.get("session_id")
+    db_path = ctx.get("db_path")
+    exact_raw_text = (ctx.get("raw_user_input") or "").strip() or raw_text
+
+    payload = {
+        "journal_type": journal_type,
+        "title": title,
+        "journal_date": journal_date,
+        "raw_text": exact_raw_text,
+        "summary": summary or "",
+        "symbol": symbol,
+        "strategy_name": strategy_name,
+        "entry_reason": entry_reason,
+        "exit_reason": exit_reason,
+        "emotion_state": emotion_state,
+        "followed_rules": followed_rules,
+        "mistakes": mistakes or [],
+        "reflection": reflection,
+        "tags": tags or [],
+        "trade_ids": trade_ids or [],
+        "source": "chat",
+    }
+
+    if not session_id:
+        return {
+            "status": "preview_only",
+            "message": "目前為無 Session 模式，僅產生日誌草稿預覽，尚未寫入資料庫。",
+            "draft": payload,
+        }
+
+    draft_record = create_journal_draft(
+        session_id=session_id,
+        data=payload,
+        db_path=db_path,
+    )
+    return {
+        "status": "pending_confirmation",
+        "message": "已建立日誌草稿，尚未正式儲存。請使用者於確認卡片檢視、修改並確認後才會寫入。",
+        **draft_record,
+    }
+
+
+def query_trade_journals(
+    symbol: str | None = None,
+    strategy_name: str | None = None,
+    emotion_state: str | None = None,
+    mistake: str | None = None,
+    tag: str | None = None,
+    followed_rules: str | None = None,
+    journal_type: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Query confirmed trade journals from SQLite."""
+    res = list_journals(
+        symbol=symbol,
+        strategy_name=strategy_name,
+        emotion_state=emotion_state,
+        mistake=mistake,
+        tag=tag,
+        followed_rules=followed_rules,
+        journal_type=journal_type,
+        date_from=date_from,
+        date_to=date_to,
+        page=1,
+        page_size=max(1, min(int(limit), 50)),
+    )
+    return {
+        "total": res["total"],
+        "journals": res["items"],
+    }
+
+
+JOURNAL_TOOL_SPECS: list[ToolSpec] = [
+    ToolSpec(
+        name="search_candidate_trades",
+        description=(
+            "搜尋資料庫中的客觀交易紀錄，作為交易日誌關聯的候選交易。"
+            "可依商品代碼、出場日期、多空方向、損益範圍或交易 ID 篩選。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string", "description": "選填，商品代碼，例如 MNQ"},
+                "date": {"type": "string", "description": "選填，出場日期 YYYY-MM-DD"},
+                "side": {"type": "string", "description": "選填，LONG 或 SHORT"},
+                "min_pnl": {"type": "number", "description": "選填，最小淨損益"},
+                "max_pnl": {"type": "number", "description": "選填，最大淨損益"},
+                "trade_id": {"type": "integer", "description": "選填，指定交易 ID"},
+                "limit": {"type": "integer", "description": "選填，最多回傳筆數（預設 10）"},
+            },
+            "required": [],
+        },
+        handler=search_candidate_trades,
+        requires_confirmation=False,
+    ),
+    ToolSpec(
+        name="prepare_trade_journal",
+        description=(
+            "根據使用者自然語言敘述建立「待確認的交易日誌草稿」，不會直接寫入正式日誌。"
+            "務必區分「操作指令」（如：幫我記錄、暫時不要關聯任何交易）與「實際交易事實」。"
+            "若使用者未提及出場理由，exit_reason 必須省略或留空，不得將操作指令填入 exit_reason。"
+            "若使用者明確提及策略（如 FVG 回踩）或錯誤（如提前進場），應精準擷取至 strategy_name 與 mistakes。"
+            "禁止自行推測或捏造使用者未提及的情緒、策略或錯誤；未知欄位請省略，followed_rules 未提及時設為 unknown。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "raw_text": {"type": "string", "description": "必填，使用者的原始敘述文字"},
+                "journal_type": {
+                    "type": "string",
+                    "description": "日誌類型：single_trade（單筆）、daily（每日）、reflection（自由反思）",
+                },
+                "title": {"type": "string", "description": "選填，日誌標題"},
+                "journal_date": {"type": "string", "description": "選填，日誌日期 YYYY-MM-DD"},
+                "symbol": {"type": "string", "description": "選填，商品代碼"},
+                "strategy_name": {"type": "string", "description": "選填，使用者明確提及的策略名稱"},
+                "entry_reason": {"type": "string", "description": "選填，進場理由"},
+                "exit_reason": {"type": "string", "description": "選填，出場理由"},
+                "emotion_state": {"type": "string", "description": "選填，使用者明確表達的情緒或心理狀態"},
+                "followed_rules": {
+                    "type": "string",
+                    "description": "是否遵守規則：yes、no 或 unknown（未明確提及時必須為 unknown）",
+                },
+                "mistakes": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "選填，使用者明確提及的交易錯誤清單",
+                },
+                "reflection": {"type": "string", "description": "選填，反思與改善方向"},
+                "tags": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "選填，標籤清單",
+                },
+                "trade_ids": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "選填，已明確識別的關聯交易 ID 清單",
+                },
+                "summary": {"type": "string", "description": "選填，簡潔客觀的摘要"},
+            },
+            "required": ["raw_text"],
+        },
+        handler=prepare_trade_journal,
+        requires_confirmation=False,
+        pass_context=True,
+    ),
+    ToolSpec(
+        name="query_trade_journals",
+        description=(
+            "查詢已確認儲存的交易日誌，支援依商品、策略、情緒、錯誤、標籤、規則遵守狀態與日期區間篩選。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string", "description": "選填，商品代碼"},
+                "strategy_name": {"type": "string", "description": "選填，策略名稱關鍵字"},
+                "emotion_state": {"type": "string", "description": "選填，情緒關鍵字"},
+                "mistake": {"type": "string", "description": "選填，錯誤關鍵字"},
+                "tag": {"type": "string", "description": "選填，標籤關鍵字"},
+                "followed_rules": {"type": "string", "description": "選填，yes、no 或 unknown"},
+                "journal_type": {"type": "string", "description": "選填，single_trade、daily 或 reflection"},
+                "date_from": {"type": "string", "description": "選填，起始日期 YYYY-MM-DD"},
+                "date_to": {"type": "string", "description": "選填，結束日期 YYYY-MM-DD"},
+                "limit": {"type": "integer", "description": "選填，最多回傳筆數"},
+            },
+            "required": [],
+        },
+        handler=query_trade_journals,
+        requires_confirmation=False,
+    ),
+]

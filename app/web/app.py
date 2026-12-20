@@ -10,20 +10,38 @@ from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.agent import execute_agent, get_agent_config
+from app.tools import ToolRegistry, create_default_registry
 from app.database import (
     create_session,
     delete_session,
     get_db_path,
     get_session,
+    get_session_feedback_map,
     get_session_messages,
     initialize_database,
     list_sessions,
     open_connection,
+    set_message_feedback,
     update_session_title,
+)
+from app.services.analytics_service import (
+    analyze_journal_behavior,
+    get_performance_analysis,
+)
+from app.services.journal_service import (
+    cancel_journal_draft,
+    confirm_journal_draft,
+    create_journal,
+    delete_journal,
+    get_journal,
+    list_journals,
+    list_session_drafts,
+    search_candidate_trades,
+    update_journal,
 )
 from app.services.trade_service import (
     MAX_CSV_UPLOAD_BYTES,
@@ -34,13 +52,16 @@ from app.services.trade_service import (
 from app.web.schemas import (
     ChatRequest,
     ChatResponse,
+    JournalPayload,
+    JournalUpdatePayload,
+    MessageFeedbackRequest,
     SessionCreateRequest,
     SessionResponse,
     SessionUpdateRequest,
     SystemStatusResponse,
 )
 
-APP_VERSION = "0.4.0-m2"
+APP_VERSION = "0.4.1-m3"
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 ALLOWED_LOCAL_ORIGINS = {"localhost", "127.0.0.1", "::1", "testserver"}
 
@@ -188,6 +209,7 @@ def create_app() -> FastAPI:
         if not session:
             raise HTTPException(status_code=404, detail="找不到指定的對話 Session")
         rows = await asyncio.to_thread(get_session_messages, session_id)
+        feedback_map = await asyncio.to_thread(get_session_feedback_map, session_id)
         visible = [
             {
                 "id": r["id"],
@@ -196,12 +218,18 @@ def create_app() -> FastAPI:
                 "tool_calls": r["tool_calls"],
                 "tool_name": r["tool_name"],
                 "trace": r["trace"],
+                "rating": feedback_map.get(r["id"]),
                 "created_at": r["created_at"],
             }
             for r in rows
             if r["role"] != "system"
         ]
-        return {"session": session, "messages": visible}
+        pending_drafts = await asyncio.to_thread(list_session_drafts, session_id)
+        return {
+            "session": session,
+            "messages": visible,
+            "pending_drafts": pending_drafts,
+        }
 
     @fastapi_app.post("/api/sessions/{session_id}/chat", response_model=ChatResponse)
     async def api_chat(session_id: str, payload: ChatRequest):
@@ -224,11 +252,22 @@ def create_app() -> FastAPI:
 
         async with lock:
             start = time.perf_counter()
+            registry_to_use = None
+            if payload.regenerate:
+                # Read-only registry on regenerate: never re-create journal drafts
+                base_reg = create_default_registry()
+                ro_reg = ToolRegistry()
+                for tname in base_reg.list_names():
+                    if tname != "prepare_trade_journal":
+                        ro_reg.register(base_reg.get(tname))
+                registry_to_use = ro_reg
+
             try:
                 result = await asyncio.to_thread(
                     execute_agent,
                     payload.message,
                     session_id=session_id,
+                    registry=registry_to_use,
                 )
             except ValueError as err:
                 raise HTTPException(status_code=400, detail=str(err))
@@ -276,7 +315,158 @@ def create_app() -> FastAPI:
                 elapsed_seconds=elapsed,
                 tool_calls=result.tool_calls,
                 steps=result.to_trace_dicts(),
+                drafts=result.drafts,
             )
+
+    @fastapi_app.post("/api/sessions/{session_id}/chat/stream")
+    async def api_chat_stream(session_id: str, payload: ChatRequest):
+        session = await asyncio.to_thread(get_session, session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail="找不到指定的對話 Session")
+
+        locks: dict[str, asyncio.Lock] = getattr(
+            fastapi_app.state, "session_locks", {}
+        )
+        if session_id not in locks:
+            locks[session_id] = asyncio.Lock()
+        lock = locks[session_id]
+
+        if lock.locked():
+            raise HTTPException(
+                status_code=409,
+                detail="此對話正在處理上一則訊息，請稍候再試",
+            )
+
+        queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue()
+        loop = asyncio.get_running_loop()
+
+        def _on_progress(event_type: str, data: dict[str, Any]) -> None:
+            loop.call_soon_threadsafe(queue.put_nowait, (event_type, data))
+
+        async def _event_generator():
+            async with lock:
+                start = time.perf_counter()
+                registry_to_use = None
+                if payload.regenerate:
+                    base_reg = create_default_registry()
+                    ro_reg = ToolRegistry()
+                    for tname in base_reg.list_names():
+                        if tname != "prepare_trade_journal":
+                            ro_reg.register(base_reg.get(tname))
+                    registry_to_use = ro_reg
+
+                task = asyncio.create_task(
+                    asyncio.to_thread(
+                        execute_agent,
+                        payload.message,
+                        session_id=session_id,
+                        registry=registry_to_use,
+                        progress_callback=_on_progress,
+                    )
+                )
+
+                while not task.done():
+                    try:
+                        evt_type, evt_data = await asyncio.wait_for(
+                            queue.get(), timeout=0.25
+                        )
+                        yield f"event: {evt_type}\ndata: {json.dumps(evt_data, ensure_ascii=False)}\n\n"
+                    except asyncio.TimeoutError:
+                        continue
+
+                while not queue.empty():
+                    evt_type, evt_data = queue.get_nowait()
+                    yield f"event: {evt_type}\ndata: {json.dumps(evt_data, ensure_ascii=False)}\n\n"
+
+                try:
+                    result = task.result()
+                    elapsed = round(time.perf_counter() - start, 3)
+                    if session["title"] == "新對話":
+                        auto_title = payload.message[:24] + (
+                            "..." if len(payload.message) > 24 else ""
+                        )
+                        await asyncio.to_thread(
+                            update_session_title, session_id, auto_title
+                        )
+                    res_payload = {
+                        "session_id": session_id,
+                        "answer": result.answer,
+                        "llm_calls": result.llm_calls,
+                        "elapsed_seconds": elapsed,
+                        "tool_calls": result.tool_calls,
+                        "steps": result.to_trace_dicts(),
+                        "drafts": result.drafts,
+                    }
+                    yield f"event: result\ndata: {json.dumps(res_payload, ensure_ascii=False)}\n\n"
+                except urllib.error.HTTPError as err:
+                    msg = (
+                        "Ollama 找不到指定模型，請確認已執行 ollama pull"
+                        if err.code == 404
+                        else f"Ollama API 錯誤（HTTP {err.code}）"
+                    )
+                    yield f"event: error\ndata: {json.dumps({'detail': msg}, ensure_ascii=False)}\n\n"
+                except urllib.error.URLError:
+                    yield f"event: error\ndata: {json.dumps({'detail': '無法連線至本機 Ollama 服務，請確認 Ollama 已啟動'}, ensure_ascii=False)}\n\n"
+                except TimeoutError:
+                    yield f"event: error\ndata: {json.dumps({'detail': 'LLM 回應逾時，請稍後再試'}, ensure_ascii=False)}\n\n"
+                except Exception as err:
+                    yield f"event: error\ndata: {json.dumps({'detail': str(err)}, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(_event_generator(), media_type="text/event-stream")
+
+    @fastapi_app.post("/api/sessions/{session_id}/messages/{message_id}/feedback")
+    async def api_message_feedback(
+        session_id: str,
+        message_id: int,
+        payload: MessageFeedbackRequest,
+    ):
+        try:
+            return await asyncio.to_thread(
+                set_message_feedback,
+                session_id,
+                message_id,
+                payload.rating,
+            )
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+
+    @fastapi_app.post("/api/sessions/{session_id}/drafts/{draft_id}/confirm")
+    async def api_confirm_draft(
+        session_id: str,
+        draft_id: str,
+        payload: JournalUpdatePayload | None = None,
+    ):
+        overrides = (
+            payload.model_dump(exclude_none=True) if payload is not None else None
+        )
+        try:
+            return await asyncio.to_thread(
+                confirm_journal_draft,
+                draft_id,
+                session_id,
+                overrides,
+            )
+        except PermissionError as err:
+            raise HTTPException(status_code=403, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except sqlite3.Error as err:
+            raise HTTPException(status_code=500, detail=f"資料庫錯誤：{err}")
+
+    @fastapi_app.post("/api/sessions/{session_id}/drafts/{draft_id}/cancel")
+    async def api_cancel_draft(session_id: str, draft_id: str):
+        try:
+            return await asyncio.to_thread(
+                cancel_journal_draft,
+                draft_id,
+                session_id,
+            )
+        except PermissionError as err:
+            raise HTTPException(status_code=403, detail=str(err))
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except sqlite3.Error as err:
+            raise HTTPException(status_code=500, detail=f"資料庫錯誤：{err}")
 
     async def _read_uploaded_csv(file: UploadFile) -> str:
         raw = await file.read(MAX_CSV_UPLOAD_BYTES + 1)
@@ -352,6 +542,137 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail=str(err))
         except sqlite3.Error as err:
             raise HTTPException(status_code=500, detail=f"資料庫錯誤：{err}")
+
+    @fastapi_app.get("/api/trades/candidates")
+    async def api_candidate_trades(
+        symbol: str | None = Query(default=None),
+        date: str | None = Query(default=None),
+        side: str | None = Query(default=None),
+        min_pnl: float | None = Query(default=None),
+        max_pnl: float | None = Query(default=None),
+        trade_id: int | None = Query(default=None),
+        limit: int = Query(default=20, ge=1, le=50),
+    ):
+        try:
+            trades = await asyncio.to_thread(
+                search_candidate_trades,
+                symbol=symbol,
+                date=date,
+                side=side,
+                min_pnl=min_pnl,
+                max_pnl=max_pnl,
+                trade_id=trade_id,
+                limit=limit,
+            )
+            return {"count": len(trades), "trades": trades}
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+
+    @fastapi_app.get("/api/journals")
+    async def api_list_journals(
+        symbol: str | None = Query(default=None),
+        strategy_name: str | None = Query(default=None),
+        emotion_state: str | None = Query(default=None),
+        mistake: str | None = Query(default=None),
+        tag: str | None = Query(default=None),
+        followed_rules: str | None = Query(default=None),
+        journal_type: str | None = Query(default=None),
+        date_from: str | None = Query(default=None),
+        date_to: str | None = Query(default=None),
+        page: int = Query(default=1, ge=1),
+        page_size: int = Query(default=20, ge=1, le=100),
+    ):
+        try:
+            return await asyncio.to_thread(
+                list_journals,
+                symbol=symbol,
+                strategy_name=strategy_name,
+                emotion_state=emotion_state,
+                mistake=mistake,
+                tag=tag,
+                followed_rules=followed_rules,
+                journal_type=journal_type,
+                date_from=date_from,
+                date_to=date_to,
+                page=page,
+                page_size=page_size,
+            )
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+
+    @fastapi_app.post("/api/journals", status_code=201)
+    async def api_create_journal(payload: JournalPayload):
+        data = payload.model_dump()
+        data["source"] = "manual"
+        try:
+            return await asyncio.to_thread(create_journal, data)
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except sqlite3.Error as err:
+            raise HTTPException(status_code=500, detail=f"資料庫錯誤：{err}")
+
+    @fastapi_app.get("/api/journals/{journal_id}")
+    async def api_get_journal(journal_id: int):
+        item = await asyncio.to_thread(get_journal, journal_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="找不到指定的交易日誌")
+        return item
+
+    @fastapi_app.patch("/api/journals/{journal_id}")
+    async def api_update_journal(journal_id: int, payload: JournalUpdatePayload):
+        data = payload.model_dump(exclude_none=True)
+        try:
+            updated = await asyncio.to_thread(update_journal, journal_id, data)
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+        except sqlite3.Error as err:
+            raise HTTPException(status_code=500, detail=f"資料庫錯誤：{err}")
+        if not updated:
+            raise HTTPException(status_code=404, detail="找不到指定的交易日誌")
+        return updated
+
+    @fastapi_app.delete("/api/journals/{journal_id}")
+    async def api_delete_journal(journal_id: int):
+        deleted = await asyncio.to_thread(delete_journal, journal_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="找不到指定的交易日誌")
+        return {"deleted": True, "journal_id": journal_id}
+
+    @fastapi_app.get("/api/analytics/performance")
+    async def api_analytics_performance(
+        symbol: str | None = Query(default=None),
+        side: str | None = Query(default=None),
+        date_from: str | None = Query(default=None),
+        date_to: str | None = Query(default=None),
+        timezone_offset_hours: float | None = Query(default=None),
+    ):
+        try:
+            return await asyncio.to_thread(
+                get_performance_analysis,
+                symbol=symbol,
+                side=side,
+                date_from=date_from,
+                date_to=date_to,
+                timezone_offset_hours=timezone_offset_hours,
+            )
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+
+    @fastapi_app.get("/api/analytics/behavior")
+    async def api_analytics_behavior(
+        symbol: str | None = Query(default=None),
+        date_from: str | None = Query(default=None),
+        date_to: str | None = Query(default=None),
+    ):
+        try:
+            return await asyncio.to_thread(
+                analyze_journal_behavior,
+                symbol=symbol,
+                date_from=date_from,
+                date_to=date_to,
+            )
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
 
     return fastapi_app
 

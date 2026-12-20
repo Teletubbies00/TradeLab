@@ -29,9 +29,8 @@
         <button class="nav-item" data-view="trades" id="nav-trades">
           <span>交易紀錄</span>
         </button>
-        <button class="nav-item disabled-nav" data-view="coming-soon" data-feature="交易日誌 (M3)">
+        <button class="nav-item" data-view="journals" id="nav-journals">
           <span>交易日誌</span>
-          <span class="badge-soon">M3</span>
         </button>
         <button class="nav-item disabled-nav" data-view="coming-soon" data-feature="策略研究 (M4)">
           <span>策略研究</span>
@@ -77,6 +76,8 @@
       <section id="view-chat" class="view active">
         <div id="chat-messages" class="chat-messages"></div>
 
+        <div id="pending-drafts-container" class="drafts-container hidden"></div>
+
         <div id="chat-error-banner" class="error-banner hidden">
           <span id="chat-error-text"></span>
           <button id="chat-retry-btn" class="btn btn-xs btn-secondary" type="button">重試</button>
@@ -119,6 +120,7 @@
             <h2>已儲存交易紀錄</h2>
             <span id="trades-total-badge" class="pill pill-muted">0 筆</span>
           </div>
+          <div id="trades-perf-summary" class="perf-summary-grid"></div>
           <div class="filter-bar">
             <select id="filter-symbol">
               <option value="">全部商品</option>
@@ -151,6 +153,41 @@
             <span id="page-info" class="status-hint">第 1 / 1 頁</span>
             <button id="next-page-btn" class="btn btn-ghost btn-sm" type="button">下一頁</button>
           </div>
+        </div>
+      </section>
+
+      <!-- 視圖 2.5：交易日誌 -->
+      <section id="view-journals" class="view">
+        <div class="card">
+          <div class="card-header">
+            <h2>交易日誌管理</h2>
+            <div class="topbar-right">
+              <span id="journals-total-badge" class="pill pill-muted">0 篇</span>
+              <button id="new-journal-btn" class="btn btn-primary btn-sm" type="button">+ 手動新增日誌</button>
+            </div>
+          </div>
+          <div class="filter-bar">
+            <input type="text" id="j-filter-symbol" placeholder="商品 (如 MNQ)" class="input-sm" />
+            <select id="j-filter-type">
+              <option value="">全部類型</option>
+              <option value="single_trade">單筆交易</option>
+              <option value="daily">每日日誌</option>
+              <option value="reflection">自由反思</option>
+            </select>
+            <select id="j-filter-rules">
+              <option value="">規則狀態(全部)</option>
+              <option value="yes">有遵守</option>
+              <option value="no">未遵守</option>
+              <option value="unknown">未知</option>
+            </select>
+            <input type="text" id="j-filter-strategy" placeholder="策略關鍵字" class="input-sm" />
+            <input type="text" id="j-filter-tag" placeholder="標籤關鍵字" class="input-sm" />
+            <input type="date" id="j-filter-date-from" title="起始日期" />
+            <input type="date" id="j-filter-date-to" title="結束日期" />
+            <button id="j-apply-filters-btn" class="btn btn-secondary btn-sm" type="button">查詢</button>
+            <button id="j-reset-filters-btn" class="btn btn-ghost btn-sm" type="button">重設</button>
+          </div>
+          <div id="journals-list-container" class="journals-list"></div>
         </div>
       </section>
 
@@ -210,6 +247,53 @@
       <div class="modal-actions">
         <button id="rename-cancel-btn" class="btn btn-ghost" type="button">取消</button>
         <button id="rename-confirm-btn" class="btn btn-primary" type="button">儲存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 編輯/新增日誌 Modal -->
+  <div id="journal-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-box modal-lg">
+      <h3 id="journal-modal-title">新增交易日誌</h3>
+      <div class="form-grid">
+        <label>類型
+          <select id="jm-type">
+            <option value="single_trade">單筆交易</option>
+            <option value="daily">每日日誌</option>
+            <option value="reflection">自由反思</option>
+          </select>
+        </label>
+        <label>日期 <input type="date" id="jm-date" /></label>
+        <label>標題 <input type="text" id="jm-title" placeholder="選填" /></label>
+        <label>商品 <input type="text" id="jm-symbol" placeholder="如 MNQ" /></label>
+        <label>策略名稱 <input type="text" id="jm-strategy" placeholder="如 FVG" /></label>
+        <label>情緒狀態 <input type="text" id="jm-emotion" placeholder="如 冷靜 / 急躁" /></label>
+        <label>遵守規則
+          <select id="jm-rules">
+            <option value="unknown">未知</option>
+            <option value="yes">有遵守</option>
+            <option value="no">未遵守</option>
+          </select>
+        </label>
+        <label>錯誤 (逗號分隔) <input type="text" id="jm-mistakes" placeholder="提早進場, 報復性交易" /></label>
+        <label>標籤 (逗號分隔) <input type="text" id="jm-tags" placeholder="FVG, 紀律" /></label>
+        <label>關聯交易 ID (逗號分隔) <input type="text" id="jm-trade-ids" placeholder="例如 1, 2" /></label>
+      </div>
+      <label class="full-label">原始敘述（必填）
+        <textarea id="jm-raw-text" rows="3"></textarea>
+      </label>
+      <div class="form-grid">
+        <label>AI 整理摘要 <input type="text" id="jm-summary" placeholder="選填" /></label>
+        <label>進場理由 <input type="text" id="jm-entry-reason" placeholder="選填" /></label>
+        <label>出場理由 <input type="text" id="jm-exit-reason" placeholder="選填" /></label>
+      </div>
+      <label class="full-label">反思與改善方向
+        <textarea id="jm-reflection" rows="2"></textarea>
+      </label>
+      <div id="jm-error" class="error-banner hidden"></div>
+      <div class="modal-actions">
+        <button id="jm-cancel-btn" class="btn btn-ghost" type="button">取消</button>
+        <button id="jm-save-btn" class="btn btn-primary" type="button">儲存</button>
       </div>
     </div>
   </div>

@@ -112,3 +112,67 @@
 ### 6. 下一階段（M3）工作預告
 - 實作聊天式交易日誌（含後端強制確認護欄）。
 - 實作交易問題診斷工具（多空、時段、平均盈虧、期望值、盈虧比）與主客觀結合分析報告。
+
+
+---
+
+## 2026-12-19 — Milestone 3（M3）：聊天式交易日誌、績效分析與個人化診斷
+
+### 1. M2 Checkpoint 保存
+- 完成 M2 使用者實測驗收紀錄補充後，建立 Checkpoint Commit `d6d5b49`（`M2：完成 Web UI、多輪對話與交易紀錄管理`）與本機 Tag `v0.4.0-m2`。
+
+### 2. M3 完成項目
+- **資料庫 Migration 4（`app/database.py`）**：新增 `trade_journals`、`journal_trade_links`（多對多關聯與 `ON DELETE CASCADE`）及 `journal_drafts`（Session 綁定之草稿生命週期）。保留 `raw_text` 原文，並以 `'yes'` / `'no'` / `'unknown'` 嚴格區分規則遵守狀態。
+- **日誌與分析服務層（`app/services/journal_service.py`、`app/services/analytics_service.py`）**：
+  - 實作草稿產生、跨 Session 隔離檢查（`403`）、冪等確認（防止重複建檔）、原子性多交易關聯驗證。
+  - 實作客觀績效指標（勝率、總淨損益、總獲利/虧損、平均獲利/虧損、Expectancy、Profit Factor、依 `(exit_time, id)` 排序之最大回撤、最大連勝/連敗）、多空/商品/進場小時/自訂時段分組，嚴禁 `NaN`/`Infinity`。
+  - 實作主觀行為分析：規則遵守比較（排除 `unknown` 與衝突分類交易、單筆交易不重複計算）、常見錯誤統計、連續虧損後行為追蹤及樣本充足度警告。
+- **Agent Tools 與單位幻覺修正（`app/tools/`、`app/agent.py`）**：
+  - 新增 `search_candidate_trades`、`prepare_trade_journal`（透過受信任後端 `_context` 取得 `session_id`）、`query_trade_journals`、`analyze_trade_performance`、`analyze_journal_behavior`、`diagnose_trading_issues`。
+  - 強化 `SYSTEM_PROMPT` 與工具 `unit_note`，要求 `net_pnl` 等數值直接呈現原始數字，不擅自加上「美元」或「點」。
+- **Web API 與三欄式 UI（`app/web/`、`app/static/`）**：
+  - 新增草稿確認/修改/取消卡片（含候選交易勾選）、正式開放「交易日誌」頁面（CRUD/篩選/刪除確認），以及交易紀錄頁面之客觀績效摘要列。
+
+### 3. M3 測試與驗證結果
+- **自動化測試（`test_m1_core.py` + `test_m2_web.py` + `test_m3_journal_analytics.py`）**：
+  - 本機執行：**25/25 通過**（`1.181s`）。
+  - Podman 容器內執行（`tradelab:v0.4.0-m3`）：**25/25 通過**（`0.288s`）。
+- **12 題真實 Qwen3 8B Benchmark 回歸測試（`tests/results/v0.4.0-m3.json`）**：
+  - Podman 容器內執行：**12/12 通過（100%）**，且所有 `net_pnl` 回答（T06, T08~T11）皆未自行加上「美元」或「點」單位。
+- **真實瀏覽器與 Qwen3 8B 整合測試（`http://127.0.0.1:18080`，獨立容器 `tradelab-m3-test` 與合成 DB `m3_integration_test.db`）**：
+  - 驗證 CSV 匯入 8 筆交易與績效摘要列（勝率 `62.5%`、總淨損益 `283`、Expectancy `35.38`、PF `5.04`、最大回撤 `70`、最大連勝/敗 `3/2`）。
+  - 驗證聊天產生單筆與每日日誌草稿、候選交易關聯（`#3 MNQ -50`）、確認儲存（`#1`、`#2`）及交易日誌頁面顯示。
+  - 驗證個人化診斷：同 Session 追問因模型帶入過度窄化條件回傳 0 筆並誠實告知；新 Session 呼叫 `diagnose_trading_issues({})` 正確引用樣本不足警告（`< 10`）與非因果聲明（註：實測觀察到 `qwen3:8b` 在某段摘要表格中誤將 `09:00-09:59` 時段指標抄成整體績效，已列為小模型文字摘要限制）。
+  - 驗證停止並重啟容器後，`trades: 8`、`journals: 2`、`links: [(2, []), (1, [3])]` 完整持久化。
+
+
+---
+
+## 2026-12-20 — M3 品質修正與聊天體驗改善（v0.4.1-m3）
+
+### 1. 問題根因與修正項目
+- **個人化診斷數值與範圍錯誤**：
+  - **根因**：後端 `analytics_service.py` 計算正確（`total=2`, `avg_win=71.5`, `expectancy=71.5`, `linked_trades_count=0`），但因舊版工具回傳巢狀 JSON 過深且重複，導致 `qwen3:8b` 混用 `total_net_pnl`、`followed_rules_counts.no` 與單一商品範圍。
+  - **修正**：於 `build_diagnosis_context()` 新增明確的 `scope_label`、`can_compare_rule_compliance` 與 Python 程式產生的 `verified_summary_markdown` 表格，並於 `app/agent.py` 確保診斷回答自動前置該驗證表格且強化分析語氣規則。
+- **日誌擷取與完整欄位編輯**：
+  - **根因**：`prepare_trade_journal` 原由 LLM 傳入 `raw_text` 導致原文被改寫，且指令與事實混用。
+  - **修正**：由受信任後端 `_context` 傳入 `raw_user_input` 強制完整保留使用者原話，強化區分操作指令與交易事實，並於草稿卡片新增可折疊進階欄位（`summary`、`entry_reason`、`exit_reason`、`reflection`）。
+- **P0 即時聊天與真實 SSE 狀態串流**：
+  - 新增 `POST /api/sessions/{session_id}/chat/stream` 與 `progress_callback`，前端送出後立即顯示使用者訊息、清空輸入框、顯示思考動畫與真實後端狀態文字，並具備 Session 切換隔離保護。
+- **P1 Markdown 排版與 AI 回覆工具列**：
+  - 升級本地安全 Markdown 渲染器（支援標題、表格水平捲動、列表、分隔線、程式碼區塊與 XSS 防護）。
+  - 新增 Migration 5（`message_feedback`）與回覆工具列（複製、讚/倒讚、安全重新生成、匯出 MD/TXT、原生朗讀）。
+
+### 2. 測試與驗證結果
+- **自動化單元與回歸測試**：本機 **26/26 通過**（`1.884s`），Podman `tradelab:v0.4.1-m3` 容器內 **26/26 通過**（`0.576s`）。
+- **12 題真實 Qwen3 8B Benchmark（`tests/results/v0.4.1-m3.json`）**：**12/12 通過（100%）**，無單位幻覺。
+- **真實瀏覽器與 Qwen3 8B 實測（`http://127.0.0.1:18081`，2 筆交易 + 1 篇未關聯日誌）**：
+  - 日誌擷取實測：`strategy_name="FVG 回踩"`、`mistakes=["提前進場"]`、`followed_rules="no"`、`exit_reason=""`、`raw_text` 完整保留原文。
+  - 診斷驗證表格正確顯示 `總交易筆數=2`、`總淨損益=143.0`、`平均獲利=71.5`、`期望值=71.5`、`能否比較規則遵守績效=否`；工具列「讚」持久化與重啟容器資料保留（`trades: 2, journals: 1, feedbacks: [{8: 'up'}, {}]`）皆通過。
+  - **尚未完全消除之小模型限制（列為 M7 必須重新檢查項目，詳見 [`docs/M7_INTEGRATION_CHECKLIST.md`](./M7_INTEGRATION_CHECKLIST.md)）**：
+    1. 後端驗證統計表格正確，但 LLM 自由文字仍可能混用整體與分組統計。
+    2. 曾將 FVG 錯誤解釋為 False Breakout（正確名稱為 Fair Value Gap）。
+    3. 曾將未關聯客觀交易的策略日誌錯誤歸因為獲利交易。
+    4. 無虧損樣本時仍可能推論風險控制缺失。
+    5. 回答過度冗長，重複輸出統計資料與空泛建議。
+    6. 同 Session 多輪工具呼叫可能觸發最大步數限制（5 步）。

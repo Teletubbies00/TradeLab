@@ -26,6 +26,7 @@
   const sessionListEl = document.getElementById("session-list");
   const newSessionBtn = document.getElementById("new-session-btn");
   const chatMessagesEl = document.getElementById("chat-messages");
+  const pendingDraftsEl = document.getElementById("pending-drafts-container");
   const chatInputEl = document.getElementById("chat-input");
   const sendBtn = document.getElementById("send-btn");
   const chatStatusHint = document.getElementById("chat-status-hint");
@@ -83,20 +84,141 @@
       .replace(/'/g, "&#39;");
   }
 
-  // 安全 Markdown 渲染：先做 HTML Escape，再套用有限格式
+  function formatInlineMarkdown(escapedLine) {
+    return escapedLine
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+  }
+
+  // 安全 Markdown 渲染：先做 HTML Escape，再解析標題/表格/列表/程式碼/分隔線
   function renderSafeMarkdown(rawText) {
-    let escaped = escapeHtml(rawText || "");
+    let escaped = escapeHtml(rawText || "").replace(/\r\n/g, "\n");
     const codeBlocks = [];
-    escaped = escaped.replace(/```([\s\S]*?)```/g, (_, code) => {
+    escaped = escaped.replace(/```[^\n]*\n?([\s\S]*?)```/g, (_, code) => {
       const idx = codeBlocks.length;
       codeBlocks.push(`<pre><code>${code.trim()}</code></pre>`);
-      return `@@CODEBLOCK_${idx}@@`;
+      return `\n@@CODEBLOCK_${idx}@@\n`;
     });
-    escaped = escaped.replace(/`([^`]+)`/g, "<code>$1</code>");
-    escaped = escaped.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-    escaped = escaped.replace(/\n/g, "<br>");
-    escaped = escaped.replace(/@@CODEBLOCK_(\d+)@@/g, (_, idx) => codeBlocks[Number(idx)]);
-    return escaped;
+
+    const lines = escaped.split("\n");
+    const out = [];
+    let i = 0;
+
+    const isTableSep = (line) =>
+      /^\s*\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$/.test(line);
+
+    const splitTableRow = (line) =>
+      line
+        .trim()
+        .replace(/^\|/, "")
+        .replace(/\|$/, "")
+        .split("|")
+        .map((c) => formatInlineMarkdown(c.trim()));
+
+    while (i < lines.length) {
+      const line = lines[i];
+      const trimmed = line.trim();
+
+      if (!trimmed) {
+        i += 1;
+        continue;
+      }
+
+      const cbMatch = trimmed.match(/^@@CODEBLOCK_(\d+)@@$/);
+      if (cbMatch) {
+        out.push(codeBlocks[Number(cbMatch[1])]);
+        i += 1;
+        continue;
+      }
+
+      if (/^(-{3,}|\*{3,})$/.test(trimmed)) {
+        out.push("<hr />");
+        i += 1;
+        continue;
+      }
+
+      const hMatch = trimmed.match(/^(#{1,4})\s+(.*)$/);
+      if (hMatch) {
+        const level = hMatch[1].length;
+        out.push(`<h${level}>${formatInlineMarkdown(hMatch[2])}</h${level}>`);
+        i += 1;
+        continue;
+      }
+
+      // Markdown table
+      if (
+        trimmed.includes("|") &&
+        i + 1 < lines.length &&
+        isTableSep(lines[i + 1])
+      ) {
+        const headers = splitTableRow(trimmed);
+        i += 2;
+        const bodyRows = [];
+        while (i < lines.length && lines[i].trim().includes("|")) {
+          bodyRows.push(splitTableRow(lines[i]));
+          i += 1;
+        }
+        const thHtml = headers.map((h) => `<th>${h}</th>`).join("");
+        const tbHtml = bodyRows
+          .map(
+            (row) =>
+              `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
+          )
+          .join("");
+        out.push(
+          `<div class="md-table-wrap"><table><thead><tr>${thHtml}</tr></thead><tbody>${tbHtml}</tbody></table></div>`
+        );
+        continue;
+      }
+
+      // Unordered list
+      if (/^[-*]\s+/.test(trimmed)) {
+        const items = [];
+        while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
+          items.push(
+            `<li>${formatInlineMarkdown(lines[i].trim().replace(/^[-*]\s+/, ""))}</li>`
+          );
+          i += 1;
+        }
+        out.push(`<ul>${items.join("")}</ul>`);
+        continue;
+      }
+
+      // Ordered list
+      if (/^\d+\.\s+/.test(trimmed)) {
+        const items = [];
+        while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+          items.push(
+            `<li>${formatInlineMarkdown(lines[i].trim().replace(/^\d+\.\s+/, ""))}</li>`
+          );
+          i += 1;
+        }
+        out.push(`<ol>${items.join("")}</ol>`);
+        continue;
+      }
+
+      // Paragraph
+      const paraLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() &&
+        !/^(#{1,4}\s+|[-*]\s+|\d+\.\s+|@@CODEBLOCK_\d+@@|(-{3,}|\*{3,})$)/.test(
+          lines[i].trim()
+        ) &&
+        !(
+          lines[i].trim().includes("|") &&
+          i + 1 < lines.length &&
+          isTableSep(lines[i + 1])
+        )
+      ) {
+        paraLines.push(formatInlineMarkdown(lines[i].trim()));
+        i += 1;
+      }
+      out.push(`<p>${paraLines.join("<br>")}</p>`);
+    }
+
+    return out.join("");
   }
 
   async function apiFetch(url, options = {}) {
@@ -133,10 +255,12 @@
       const titles = {
         chat: "AI 交易助理",
         trades: "交易紀錄",
+        journals: "交易日誌",
         settings: "系統設定",
       };
       viewTitleEl.textContent = titles[viewName] || "TradeLab";
       if (viewName === "trades") loadTrades();
+      if (viewName === "journals") loadJournals();
       if (viewName === "settings") refreshSystemStatus();
     }
   }
@@ -283,6 +407,19 @@
 
     const data = await apiFetch(`/api/sessions/${sessionId}/messages`);
     renderMessages(data.messages || []);
+    renderPendingDrafts(data.pending_drafts || []);
+  }
+
+  function downloadTextFile(filename, content) {
+    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   }
 
   function renderMessages(messages) {
@@ -298,7 +435,11 @@
       return;
     }
 
+    let lastUserText = "";
     visible.forEach((m) => {
+      if (m.role === "user") {
+        lastUserText = m.content || "";
+      }
       if (m.role === "assistant" && !m.content && m.tool_calls && m.tool_calls.length > 0) {
         return; // 中間工具呼叫步驟已記錄於 Trace，不重複顯示空泡泡
       }
@@ -330,12 +471,139 @@
 
       row.appendChild(meta);
       row.appendChild(bubble);
+
+      if (m.role === "assistant" && m.content) {
+        const actionsBar = document.createElement("div");
+        actionsBar.className = "msg-actions-bar";
+
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "msg-act-btn";
+        copyBtn.textContent = "複製";
+        copyBtn.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(m.content);
+            copyBtn.textContent = "已複製";
+            setTimeout(() => { copyBtn.textContent = "複製"; }, 1200);
+          } catch (_) {
+            copyBtn.textContent = "複製失敗";
+          }
+        });
+
+        const upBtn = document.createElement("button");
+        upBtn.type = "button";
+        upBtn.className = `msg-act-btn ${m.rating === "up" ? "active-up" : ""}`;
+        upBtn.textContent = "讚";
+
+        const downBtn = document.createElement("button");
+        downBtn.type = "button";
+        downBtn.className = `msg-act-btn ${m.rating === "down" ? "active-down" : ""}`;
+        downBtn.textContent = "倒讚";
+
+        const handleRate = async (targetRating) => {
+          if (!m.id || !state.activeSessionId) return;
+          const nextRating = m.rating === targetRating ? "none" : targetRating;
+          const res = await apiFetch(
+            `/api/sessions/${state.activeSessionId}/messages/${m.id}/feedback`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ rating: nextRating }),
+            }
+          );
+          m.rating = res.rating;
+          upBtn.classList.toggle("active-up", m.rating === "up");
+          downBtn.classList.toggle("active-down", m.rating === "down");
+        };
+        upBtn.addEventListener("click", () => handleRate("up"));
+        downBtn.addEventListener("click", () => handleRate("down"));
+
+        const regenBtn = document.createElement("button");
+        regenBtn.type = "button";
+        regenBtn.className = "msg-act-btn";
+        regenBtn.textContent = "重新生成";
+        const promptForRegen = lastUserText;
+        regenBtn.addEventListener("click", () => {
+          if (promptForRegen && !state.isSending) {
+            sendChatMessage(promptForRegen, { regenerate: true });
+          }
+        });
+
+        const moreBtn = document.createElement("button");
+        moreBtn.type = "button";
+        moreBtn.className = "msg-act-btn";
+        moreBtn.textContent = "更多 ▾";
+
+        const moreMenu = document.createElement("div");
+        moreMenu.className = "msg-more-menu hidden";
+
+        const exportMdBtn = document.createElement("button");
+        exportMdBtn.type = "button";
+        exportMdBtn.textContent = "匯出 Markdown";
+        exportMdBtn.addEventListener("click", () => {
+          moreMenu.classList.add("hidden");
+          downloadTextFile(`tradelab-reply-${m.id || "msg"}.md`, m.content);
+        });
+
+        const exportTxtBtn = document.createElement("button");
+        exportTxtBtn.type = "button";
+        exportTxtBtn.textContent = "匯出純文字";
+        exportTxtBtn.addEventListener("click", () => {
+          moreMenu.classList.add("hidden");
+          downloadTextFile(`tradelab-reply-${m.id || "msg"}.txt`, m.content);
+        });
+
+        moreMenu.appendChild(exportMdBtn);
+        moreMenu.appendChild(exportTxtBtn);
+
+        if ("speechSynthesis" in window) {
+          const speakBtn = document.createElement("button");
+          speakBtn.type = "button";
+          speakBtn.textContent = "朗讀回答";
+          speakBtn.addEventListener("click", () => {
+            moreMenu.classList.add("hidden");
+            if (window.speechSynthesis.speaking) {
+              window.speechSynthesis.cancel();
+              speakBtn.textContent = "朗讀回答";
+              return;
+            }
+            const utter = new SpeechSynthesisUtterance(m.content);
+            utter.lang = "zh-TW";
+            utter.onend = () => { speakBtn.textContent = "朗讀回答"; };
+            utter.onerror = () => { speakBtn.textContent = "朗讀回答"; };
+            speakBtn.textContent = "停止朗讀";
+            window.speechSynthesis.speak(utter);
+          });
+          moreMenu.appendChild(speakBtn);
+        }
+
+        moreBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          document.querySelectorAll(".msg-more-menu").forEach((el) => {
+            if (el !== moreMenu) el.classList.add("hidden");
+          });
+          moreMenu.classList.toggle("hidden");
+        });
+
+        actionsBar.appendChild(copyBtn);
+        actionsBar.appendChild(upBtn);
+        actionsBar.appendChild(downBtn);
+        actionsBar.appendChild(regenBtn);
+        actionsBar.appendChild(moreBtn);
+        actionsBar.appendChild(moreMenu);
+        row.appendChild(actionsBar);
+      }
+
       chatMessagesEl.appendChild(row);
     });
 
     renderTrace(latestTrace, latestTraceMeta);
     chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
   }
+
+  document.addEventListener("click", () => {
+    document.querySelectorAll(".msg-more-menu").forEach((el) => el.classList.add("hidden"));
+  });
 
   function renderTrace(steps, metaText = "尚無執行紀錄") {
     traceMetaEl.textContent = metaText;
@@ -448,37 +716,123 @@
     await loadSessions(sid);
   });
 
-  // 送出聊天訊息（含中文輸入法組字防呆與防重複送出）
-  async function sendChatMessage(overrideText = null) {
+  // 送出聊天訊息（即時顯示使用者訊息、思考動畫、真實 SSE 後端狀態與 Session 隔離）
+  async function sendChatMessage(overrideText = null, options = {}) {
     if (state.isSending || !state.activeSessionId) return;
     const text = (overrideText !== null ? overrideText : chatInputEl.value).trim();
     if (!text) return;
+
+    const requestSessionId = state.activeSessionId;
+    const isRegenerate = Boolean(options.regenerate);
 
     state.isSending = true;
     state.lastFailedMessage = null;
     chatErrorBanner.classList.add("hidden");
     sendBtn.disabled = true;
     chatInputEl.disabled = true;
-    chatStatusHint.textContent = "Qwen3 8B 推理中...";
+    chatStatusHint.textContent = "正在處理問題...";
     if (overrideText === null) chatInputEl.value = "";
 
+    // 1. 立即清除空提示並顯示使用者訊息
+    const emptyHint = chatMessagesEl.querySelector(".empty-hint");
+    if (emptyHint) emptyHint.remove();
+
+    const userRow = document.createElement("div");
+    userRow.className = "msg-row user";
+    userRow.innerHTML = '<div class="msg-meta">使用者</div>';
+    const userBubble = document.createElement("div");
+    userBubble.className = "msg-bubble";
+    userBubble.textContent = text;
+    userRow.appendChild(userBubble);
+    chatMessagesEl.appendChild(userRow);
+
+    // 2. 立即顯示 AI 思考中動畫與真實狀態列
+    const thinkingRow = document.createElement("div");
+    thinkingRow.className = "msg-row assistant";
+    thinkingRow.innerHTML = '<div class="msg-meta">TradeLab Agent</div>';
+    const thinkingBubble = document.createElement("div");
+    thinkingBubble.className = "msg-bubble";
+    thinkingBubble.innerHTML = `
+      <div class="thinking-row">
+        <div class="typing-dots"><span></span><span></span><span></span></div>
+        <span class="thinking-status-text">正在處理問題...</span>
+      </div>
+    `;
+    thinkingRow.appendChild(thinkingBubble);
+    chatMessagesEl.appendChild(thinkingRow);
+    chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+
+    const updateStatusText = (msg) => {
+      if (state.activeSessionId !== requestSessionId) return;
+      const el = thinkingBubble.querySelector(".thinking-status-text");
+      if (el) el.textContent = msg;
+      chatStatusHint.textContent = msg;
+    };
+
     try {
-      const result = await apiFetch(`/api/sessions/${state.activeSessionId}/chat`, {
+      const response = await fetch(`/api/sessions/${requestSessionId}/chat/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: text }),
+        body: JSON.stringify({ message: text, regenerate: isRegenerate }),
       });
-      await loadSessions(state.activeSessionId);
-      renderTrace(
-        result.steps,
-        `${result.llm_calls} 次 LLM / ${result.elapsed_seconds}s`
-      );
-      chatStatusHint.textContent = `完成（${result.elapsed_seconds}s，LLM 呼叫 ${result.llm_calls} 次）`;
+
+      if (!response.ok) {
+        let errDetail = `請求失敗 (${response.status})`;
+        try {
+          const errJson = await response.json();
+          if (errJson && errJson.detail) errDetail = errJson.detail;
+        } catch (_) {}
+        throw new Error(errDetail);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+      let finalResult = null;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split("\n\n");
+        buffer = events.pop() || "";
+
+        for (const rawEvt of events) {
+          if (!rawEvt.trim()) continue;
+          let evtName = "message";
+          let dataLine = "";
+          for (const ln of rawEvt.split("\n")) {
+            if (ln.startsWith("event:")) evtName = ln.slice(6).trim();
+            if (ln.startsWith("data:")) dataLine += ln.slice(5).trim();
+          }
+          if (!dataLine) continue;
+          const payload = JSON.parse(dataLine);
+          if (evtName === "status" && payload.message) {
+            updateStatusText(payload.message);
+          } else if (evtName === "error") {
+            throw new Error(payload.detail || "處理失敗");
+          } else if (evtName === "result") {
+            finalResult = payload;
+          }
+        }
+      }
+
+      if (state.activeSessionId === requestSessionId && finalResult) {
+        await loadSessions(requestSessionId);
+        renderTrace(
+          finalResult.steps,
+          `${finalResult.llm_calls} 次 LLM / ${finalResult.elapsed_seconds}s`
+        );
+        chatStatusHint.textContent = `完成（${finalResult.elapsed_seconds}s，LLM 呼叫 ${finalResult.llm_calls} 次）`;
+      }
     } catch (err) {
-      state.lastFailedMessage = text;
-      chatErrorText.textContent = err.message;
-      chatErrorBanner.classList.remove("hidden");
-      chatStatusHint.textContent = "發生錯誤";
+      if (state.activeSessionId === requestSessionId) {
+        thinkingRow.remove();
+        state.lastFailedMessage = text;
+        chatErrorText.textContent = err.message;
+        chatErrorBanner.classList.remove("hidden");
+        chatStatusHint.textContent = "發生錯誤";
+      }
     } finally {
       state.isSending = false;
       sendBtn.disabled = false;
@@ -611,6 +965,19 @@
 
     const data = await apiFetch(`/api/trades?${params.toString()}`);
 
+    // 載入客觀績效摘要
+    const perfParams = new URLSearchParams();
+    if (filterSymbolEl.value) perfParams.set("symbol", filterSymbolEl.value);
+    if (filterSideEl.value) perfParams.set("side", filterSideEl.value);
+    if (filterDateFromEl.value) perfParams.set("date_from", filterDateFromEl.value);
+    if (filterDateToEl.value) perfParams.set("date_to", filterDateToEl.value);
+    try {
+      const perf = await apiFetch(`/api/analytics/performance?${perfParams.toString()}`);
+      renderTradesPerfSummary(perf.overall);
+    } catch (_) {
+      document.getElementById("trades-perf-summary").innerHTML = "";
+    }
+
     // 更新商品篩選選項
     const currentSymbol = filterSymbolEl.value;
     filterSymbolEl.innerHTML = '<option value="">全部商品</option>';
@@ -687,6 +1054,377 @@
   nextPageBtn.addEventListener("click", () => {
     state.tradesPage += 1;
     loadTrades();
+  });
+
+  // ---- M3：日誌草稿確認卡片、績效摘要與交易日誌管理 ----
+  function renderPendingDrafts(drafts) {
+    pendingDraftsEl.innerHTML = "";
+    if (!drafts || drafts.length === 0) {
+      pendingDraftsEl.classList.add("hidden");
+      return;
+    }
+    pendingDraftsEl.classList.remove("hidden");
+
+    drafts.forEach((item) => {
+      const d = item.draft || {};
+      const card = document.createElement("div");
+      card.className = "draft-card";
+
+      const candidates = item.candidate_trades || [];
+      const selectedIds = new Set(d.trade_ids || []);
+      const candidateHtml =
+        candidates.length > 0
+          ? candidates
+              .map(
+                (t) => `
+              <label class="candidate-item">
+                <input type="checkbox" class="draft-trade-cb" value="${t.id}" ${selectedIds.has(t.id) ? "checked" : ""} />
+                <span>#${t.id} ${escapeHtml(t.symbol)} ${escapeHtml(t.side)} (${escapeHtml(t.exit_time)}) 淨損益: ${escapeHtml(t.net_pnl)}</span>
+              </label>
+            `
+              )
+              .join("")
+          : '<div class="status-hint">查無相符候選交易，可直接儲存為未關聯日誌，或之後於「交易日誌」頁面補關聯。</div>';
+
+      card.innerHTML = `
+        <div class="draft-header">
+          <strong>待確認交易日誌草稿</strong>
+          <span class="pill pill-warn">尚未寫入資料庫</span>
+        </div>
+        <div class="draft-grid">
+          <label>標題 <input type="text" class="df-title" value="${escapeHtml(d.title || "")}" /></label>
+          <label>類型
+            <select class="df-type">
+              <option value="single_trade" ${d.journal_type === "single_trade" ? "selected" : ""}>單筆交易</option>
+              <option value="daily" ${d.journal_type === "daily" ? "selected" : ""}>每日日誌</option>
+              <option value="reflection" ${d.journal_type === "reflection" ? "selected" : ""}>自由反思</option>
+            </select>
+          </label>
+          <label>日期 <input type="date" class="df-date" value="${escapeHtml(d.journal_date || "")}" /></label>
+          <label>商品 <input type="text" class="df-symbol" value="${escapeHtml(d.symbol || "")}" /></label>
+          <label>策略 <input type="text" class="df-strategy" value="${escapeHtml(d.strategy_name || "")}" /></label>
+          <label>情緒 <input type="text" class="df-emotion" value="${escapeHtml(d.emotion_state || "")}" /></label>
+          <label>遵守規則
+            <select class="df-rules">
+              <option value="unknown" ${d.followed_rules === "unknown" ? "selected" : ""}>未知</option>
+              <option value="yes" ${d.followed_rules === "yes" ? "selected" : ""}>有遵守</option>
+              <option value="no" ${d.followed_rules === "no" ? "selected" : ""}>未遵守</option>
+            </select>
+          </label>
+          <label>錯誤 (逗號分隔) <input type="text" class="df-mistakes" value="${escapeHtml((d.mistakes || []).join(", "))}" /></label>
+          <label>標籤 (逗號分隔) <input type="text" class="df-tags" value="${escapeHtml((d.tags || []).join(", "))}" /></label>
+        </div>
+        <label class="full-label">原始敘述（完整保留）
+          <textarea class="df-raw-text draft-raw-box" rows="2">${escapeHtml(d.raw_text || "")}</textarea>
+        </label>
+        <details class="draft-advanced">
+          <summary>展開進階欄位（AI 摘要、進出場理由、反思）</summary>
+          <div class="draft-grid" style="margin-top: 8px;">
+            <label>AI 整理摘要 <input type="text" class="df-summary" value="${escapeHtml(d.summary || "")}" /></label>
+            <label>進場理由 <input type="text" class="df-entry-reason" value="${escapeHtml(d.entry_reason || "")}" /></label>
+            <label>出場理由 <input type="text" class="df-exit-reason" value="${escapeHtml(d.exit_reason || "")}" /></label>
+          </div>
+          <label class="full-label">反思與改善方向
+            <textarea class="df-reflection draft-raw-box" rows="2">${escapeHtml(d.reflection || "")}</textarea>
+          </label>
+        </details>
+        <div class="candidates-box">
+          <div class="trace-block-label">候選關聯交易（可複選或留空）：</div>
+          ${candidateHtml}
+        </div>
+        <div class="draft-actions">
+          <button type="button" class="btn btn-ghost btn-sm df-cancel-btn">取消草稿</button>
+          <button type="button" class="btn btn-primary btn-sm df-confirm-btn">確認儲存日誌</button>
+        </div>
+      `;
+
+      const confirmBtn = card.querySelector(".df-confirm-btn");
+      const cancelBtn = card.querySelector(".df-cancel-btn");
+
+      confirmBtn.addEventListener("click", async () => {
+        confirmBtn.disabled = true;
+        cancelBtn.disabled = true;
+        const checkedTradeIds = Array.from(
+          card.querySelectorAll(".draft-trade-cb:checked")
+        ).map((el) => Number(el.value));
+
+        const splitList = (val) =>
+          val
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+
+        const overrides = {
+          title: card.querySelector(".df-title").value.trim(),
+          journal_type: card.querySelector(".df-type").value,
+          journal_date: card.querySelector(".df-date").value,
+          symbol: card.querySelector(".df-symbol").value.trim() || null,
+          strategy_name: card.querySelector(".df-strategy").value.trim() || null,
+          emotion_state: card.querySelector(".df-emotion").value.trim() || null,
+          followed_rules: card.querySelector(".df-rules").value,
+          mistakes: splitList(card.querySelector(".df-mistakes").value),
+          tags: splitList(card.querySelector(".df-tags").value),
+          raw_text: card.querySelector(".df-raw-text").value.trim(),
+          summary: card.querySelector(".df-summary").value.trim(),
+          entry_reason: card.querySelector(".df-entry-reason").value.trim() || null,
+          exit_reason: card.querySelector(".df-exit-reason").value.trim() || null,
+          reflection: card.querySelector(".df-reflection").value.trim() || null,
+          trade_ids: checkedTradeIds,
+        };
+
+        try {
+          const res = await apiFetch(
+            `/api/sessions/${state.activeSessionId}/drafts/${item.draft_id}/confirm`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(overrides),
+            }
+          );
+          chatStatusHint.textContent = `已正式儲存交易日誌 #${res.journal.id}`;
+          await selectSession(state.activeSessionId);
+        } catch (err) {
+          chatErrorText.textContent = `確認儲存失敗：${err.message}`;
+          chatErrorBanner.classList.remove("hidden");
+          confirmBtn.disabled = false;
+          cancelBtn.disabled = false;
+        }
+      });
+
+      cancelBtn.addEventListener("click", async () => {
+        confirmBtn.disabled = true;
+        cancelBtn.disabled = true;
+        try {
+          await apiFetch(
+            `/api/sessions/${state.activeSessionId}/drafts/${item.draft_id}/cancel`,
+            { method: "POST" }
+          );
+          await selectSession(state.activeSessionId);
+        } catch (err) {
+          chatErrorText.textContent = `取消草稿失敗：${err.message}`;
+          chatErrorBanner.classList.remove("hidden");
+          confirmBtn.disabled = false;
+          cancelBtn.disabled = false;
+        }
+      });
+
+      pendingDraftsEl.appendChild(card);
+    });
+  }
+
+  function renderTradesPerfSummary(overall) {
+    const container = document.getElementById("trades-perf-summary");
+    if (!container) return;
+    if (!overall || !overall.has_data) {
+      container.innerHTML = "";
+      return;
+    }
+    const items = [
+      { label: "勝率", value: overall.win_rate !== null ? `${overall.win_rate}%` : "-" },
+      { label: "總淨損益 (原始數值)", value: overall.total_net_pnl },
+      { label: "平均獲利", value: overall.avg_win !== null ? overall.avg_win : "-" },
+      { label: "平均虧損", value: overall.avg_loss !== null ? overall.avg_loss : "-" },
+      { label: "期望值 (Expectancy)", value: overall.expectancy !== null ? overall.expectancy : "-" },
+      { label: "Profit Factor", value: overall.profit_factor !== null ? overall.profit_factor : "未定義" },
+      { label: "最大回撤", value: overall.max_drawdown },
+      { label: "最大連勝 / 連敗", value: `${overall.max_consecutive_wins} / ${overall.max_consecutive_losses}` },
+    ];
+    container.innerHTML = items
+      .map(
+        (i) =>
+          `<div class="perf-box"><div class="label">${escapeHtml(i.label)}</div><div class="value">${escapeHtml(i.value)}</div></div>`
+      )
+      .join("");
+  }
+
+  // 交易日誌頁面 CRUD
+  const journalsListEl = document.getElementById("journals-list-container");
+  const journalsTotalBadge = document.getElementById("journals-total-badge");
+  const jFilterSymbol = document.getElementById("j-filter-symbol");
+  const jFilterType = document.getElementById("j-filter-type");
+  const jFilterRules = document.getElementById("j-filter-rules");
+  const jFilterStrategy = document.getElementById("j-filter-strategy");
+  const jFilterTag = document.getElementById("j-filter-tag");
+  const jFilterDateFrom = document.getElementById("j-filter-date-from");
+  const jFilterDateTo = document.getElementById("j-filter-date-to");
+  const jApplyFiltersBtn = document.getElementById("j-apply-filters-btn");
+  const jResetFiltersBtn = document.getElementById("j-reset-filters-btn");
+  const newJournalBtn = document.getElementById("new-journal-btn");
+
+  const journalModal = document.getElementById("journal-modal");
+  const journalModalTitle = document.getElementById("journal-modal-title");
+  const jmCancelBtn = document.getElementById("jm-cancel-btn");
+  const jmSaveBtn = document.getElementById("jm-save-btn");
+  const jmErrorEl = document.getElementById("jm-error");
+  let editingJournalId = null;
+
+  const TYPE_LABELS = {
+    single_trade: "單筆交易",
+    daily: "每日日誌",
+    reflection: "自由反思",
+  };
+  const RULE_LABELS = {
+    yes: { text: "有遵守規則", cls: "pill-ok" },
+    no: { text: "未遵守規則", cls: "pill-err" },
+    unknown: { text: "規則遵守未知", cls: "pill-muted" },
+  };
+
+  async function loadJournals() {
+    const params = new URLSearchParams({ page: "1", page_size: "50" });
+    if (jFilterSymbol.value.trim()) params.set("symbol", jFilterSymbol.value.trim());
+    if (jFilterType.value) params.set("journal_type", jFilterType.value);
+    if (jFilterRules.value) params.set("followed_rules", jFilterRules.value);
+    if (jFilterStrategy.value.trim()) params.set("strategy_name", jFilterStrategy.value.trim());
+    if (jFilterTag.value.trim()) params.set("tag", jFilterTag.value.trim());
+    if (jFilterDateFrom.value) params.set("date_from", jFilterDateFrom.value);
+    if (jFilterDateTo.value) params.set("date_to", jFilterDateTo.value);
+
+    const data = await apiFetch(`/api/journals?${params.toString()}`);
+    journalsTotalBadge.textContent = `${data.total} 篇`;
+    journalsListEl.innerHTML = "";
+
+    if (!data.items || data.items.length === 0) {
+      journalsListEl.innerHTML =
+        '<div class="empty-hint">目前沒有符合條件的交易日誌，請透過「AI 交易助理」聊天建立或手動新增。</div>';
+      return;
+    }
+
+    data.items.forEach((j) => {
+      const card = document.createElement("div");
+      card.className = "journal-card";
+      const ruleInfo = RULE_LABELS[j.followed_rules] || RULE_LABELS.unknown;
+      const linkedHtml = (j.linked_trades || [])
+        .map(
+          (t) =>
+            `<span class="pill pill-muted">#${t.id} ${escapeHtml(t.symbol)} ${escapeHtml(t.side)} (${escapeHtml(t.net_pnl)})</span>`
+        )
+        .join("");
+
+      card.innerHTML = `
+        <div class="journal-card-head">
+          <strong>#${j.id} ${escapeHtml(j.title)}</strong>
+          <div class="topbar-right">
+            <span class="status-hint">${escapeHtml(j.journal_date)}</span>
+            <button type="button" class="btn btn-ghost btn-xs j-edit-btn">編輯</button>
+            <button type="button" class="btn btn-ghost btn-xs j-del-btn">刪除</button>
+          </div>
+        </div>
+        <div class="journal-badges">
+          <span class="pill pill-muted">${escapeHtml(TYPE_LABELS[j.journal_type] || j.journal_type)}</span>
+          <span class="pill ${ruleInfo.cls}">${ruleInfo.text}</span>
+          ${j.symbol ? `<span class="pill pill-muted">${escapeHtml(j.symbol)}</span>` : ""}
+          ${j.strategy_name ? `<span class="pill pill-muted">策略: ${escapeHtml(j.strategy_name)}</span>` : ""}
+          ${j.emotion_state ? `<span class="pill pill-warn">情緒: ${escapeHtml(j.emotion_state)}</span>` : ""}
+          ${(j.mistakes || []).map((m) => `<span class="pill pill-err">錯誤: ${escapeHtml(m)}</span>`).join("")}
+          ${(j.tags || []).map((t) => `<span class="pill pill-muted">#${escapeHtml(t)}</span>`).join("")}
+        </div>
+        <div class="journal-raw">${escapeHtml(j.raw_text)}</div>
+        ${j.summary ? `<div class="help-text">AI 摘要：${escapeHtml(j.summary)}</div>` : ""}
+        ${j.entry_reason ? `<div class="help-text">進場理由：${escapeHtml(j.entry_reason)}</div>` : ""}
+        ${j.exit_reason ? `<div class="help-text">出場理由：${escapeHtml(j.exit_reason)}</div>` : ""}
+        ${j.reflection ? `<div class="help-text">反思：${escapeHtml(j.reflection)}</div>` : ""}
+        ${linkedHtml ? `<div class="journal-badges">關聯交易：${linkedHtml}</div>` : ""}
+      `;
+
+      card.querySelector(".j-edit-btn").addEventListener("click", () => openJournalModal(j));
+      card.querySelector(".j-del-btn").addEventListener("click", () => {
+        if (!window.confirm(`確定要刪除日誌「#${j.id} ${j.title}」嗎？`)) return;
+        apiFetch(`/api/journals/${j.id}`, { method: "DELETE" }).then(() => loadJournals());
+      });
+
+      journalsListEl.appendChild(card);
+    });
+  }
+
+  function openJournalModal(existing = null) {
+    editingJournalId = existing ? existing.id : null;
+    journalModalTitle.textContent = existing ? `編輯交易日誌 #${existing.id}` : "手動新增交易日誌";
+    jmErrorEl.classList.add("hidden");
+    document.getElementById("jm-type").value = existing ? existing.journal_type : "single_trade";
+    document.getElementById("jm-date").value = existing ? existing.journal_date : new Date().toISOString().slice(0, 10);
+    document.getElementById("jm-title").value = existing ? existing.title : "";
+    document.getElementById("jm-symbol").value = existing ? (existing.symbol || "") : "";
+    document.getElementById("jm-strategy").value = existing ? (existing.strategy_name || "") : "";
+    document.getElementById("jm-emotion").value = existing ? (existing.emotion_state || "") : "";
+    document.getElementById("jm-rules").value = existing ? existing.followed_rules : "unknown";
+    document.getElementById("jm-mistakes").value = existing ? (existing.mistakes || []).join(", ") : "";
+    document.getElementById("jm-tags").value = existing ? (existing.tags || []).join(", ") : "";
+    document.getElementById("jm-trade-ids").value = existing ? (existing.trade_ids || []).join(", ") : "";
+    document.getElementById("jm-raw-text").value = existing ? existing.raw_text : "";
+    document.getElementById("jm-summary").value = existing ? (existing.summary || "") : "";
+    document.getElementById("jm-entry-reason").value = existing ? (existing.entry_reason || "") : "";
+    document.getElementById("jm-exit-reason").value = existing ? (existing.exit_reason || "") : "";
+    document.getElementById("jm-reflection").value = existing ? (existing.reflection || "") : "";
+    journalModal.classList.remove("hidden");
+  }
+
+  newJournalBtn.addEventListener("click", () => openJournalModal(null));
+  jmCancelBtn.addEventListener("click", () => journalModal.classList.add("hidden"));
+  jmSaveBtn.addEventListener("click", async () => {
+    jmErrorEl.classList.add("hidden");
+    const splitStr = (v) => v.split(",").map((s) => s.trim()).filter(Boolean);
+    const tradeIdTokens = splitStr(document.getElementById("jm-trade-ids").value);
+    const tradeIds = [];
+    for (const tok of tradeIdTokens) {
+      const n = Number(tok);
+      if (!Number.isInteger(n) || n <= 0) {
+        jmErrorEl.textContent = "關聯交易 ID 必須為正整數";
+        jmErrorEl.classList.remove("hidden");
+        return;
+      }
+      tradeIds.push(n);
+    }
+
+    const body = {
+      journal_type: document.getElementById("jm-type").value,
+      journal_date: document.getElementById("jm-date").value || null,
+      title: document.getElementById("jm-title").value.trim() || null,
+      symbol: document.getElementById("jm-symbol").value.trim() || null,
+      strategy_name: document.getElementById("jm-strategy").value.trim() || null,
+      emotion_state: document.getElementById("jm-emotion").value.trim() || null,
+      followed_rules: document.getElementById("jm-rules").value,
+      mistakes: splitStr(document.getElementById("jm-mistakes").value),
+      tags: splitStr(document.getElementById("jm-tags").value),
+      trade_ids: tradeIds,
+      raw_text: document.getElementById("jm-raw-text").value.trim(),
+      summary: document.getElementById("jm-summary").value.trim(),
+      entry_reason: document.getElementById("jm-entry-reason").value.trim() || null,
+      exit_reason: document.getElementById("jm-exit-reason").value.trim() || null,
+      reflection: document.getElementById("jm-reflection").value.trim() || null,
+    };
+
+    try {
+      if (editingJournalId) {
+        await apiFetch(`/api/journals/${editingJournalId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      } else {
+        await apiFetch("/api/journals", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      }
+      journalModal.classList.add("hidden");
+      await loadJournals();
+    } catch (err) {
+      jmErrorEl.textContent = err.message;
+      jmErrorEl.classList.remove("hidden");
+    }
+  });
+
+  jApplyFiltersBtn.addEventListener("click", loadJournals);
+  jResetFiltersBtn.addEventListener("click", () => {
+    jFilterSymbol.value = "";
+    jFilterType.value = "";
+    jFilterRules.value = "";
+    jFilterStrategy.value = "";
+    jFilterTag.value = "";
+    jFilterDateFrom.value = "";
+    jFilterDateTo.value = "";
+    loadJournals();
   });
 
   // 初始化啟動

@@ -154,10 +154,95 @@ def _migration_003_ensure_trade_import_keys_cascade(
         connection.execute("PRAGMA foreign_keys = ON")
 
 
+def _migration_004_trade_journals_and_drafts(
+    connection: sqlite3.Connection,
+) -> None:
+    """Create trade_journals, journal_trade_links, and journal_drafts tables."""
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS trade_journals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            journal_type TEXT NOT NULL
+                CHECK (journal_type IN ('single_trade', 'daily', 'reflection')),
+            title TEXT NOT NULL,
+            journal_date TEXT NOT NULL,
+            raw_text TEXT NOT NULL,
+            summary TEXT DEFAULT '',
+            symbol TEXT,
+            strategy_name TEXT,
+            entry_reason TEXT,
+            exit_reason TEXT,
+            emotion_state TEXT,
+            followed_rules TEXT NOT NULL DEFAULT 'unknown'
+                CHECK (followed_rules IN ('yes', 'no', 'unknown')),
+            mistakes_json TEXT NOT NULL DEFAULT '[]',
+            reflection TEXT,
+            tags_json TEXT NOT NULL DEFAULT '[]',
+            source TEXT NOT NULL DEFAULT 'chat',
+            version INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS journal_trade_links (
+            journal_id INTEGER NOT NULL,
+            trade_id INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (journal_id, trade_id),
+            FOREIGN KEY (journal_id) REFERENCES trade_journals(id) ON DELETE CASCADE,
+            FOREIGN KEY (trade_id) REFERENCES trades(id) ON DELETE CASCADE
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS journal_drafts (
+            id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'confirmed', 'cancelled')),
+            payload_json TEXT NOT NULL,
+            confirmed_journal_id INTEGER,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE,
+            FOREIGN KEY (confirmed_journal_id) REFERENCES trade_journals(id) ON DELETE SET NULL
+        )
+    """)
+    connection.execute("""
+        CREATE INDEX IF NOT EXISTS idx_trade_journals_date
+        ON trade_journals(journal_date)
+    """)
+    connection.execute("""
+        CREATE INDEX IF NOT EXISTS idx_trade_journals_symbol
+        ON trade_journals(symbol)
+    """)
+    connection.execute("""
+        CREATE INDEX IF NOT EXISTS idx_journal_drafts_session
+        ON journal_drafts(session_id, status)
+    """)
+
+
+def _migration_005_message_feedback(
+    connection: sqlite3.Connection,
+) -> None:
+    """Create message_feedback table for thumbs-up/down persistence."""
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS message_feedback (
+            message_id INTEGER PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            rating TEXT NOT NULL CHECK (rating IN ('up', 'down')),
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (message_id) REFERENCES chat_messages(id) ON DELETE CASCADE,
+            FOREIGN KEY (session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE
+        )
+    """)
+
+
 MIGRATIONS: list[tuple[int, str, Any]] = [
     (1, "001_base_trades", _migration_001_base_trades),
     (2, "002_chat_memory", _migration_002_chat_memory),
     (3, "003_trade_import_keys_cascade", _migration_003_ensure_trade_import_keys_cascade),
+    (4, "004_trade_journals_and_drafts", _migration_004_trade_journals_and_drafts),
+    (5, "005_message_feedback", _migration_005_message_feedback),
 ]
 
 
@@ -401,6 +486,60 @@ def get_session_messages(
         )
         messages.append(item)
     return messages
+
+
+def set_message_feedback(
+    session_id: str,
+    message_id: int,
+    rating: str,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Save or clear user feedback (up/down/none) for an assistant message."""
+    if rating not in ("up", "down", "none"):
+        raise ValueError("rating 必須為 up、down 或 none")
+
+    initialize_database(db_path=db_path, quiet=True)
+    with open_connection(db_path=db_path) as connection:
+        msg_row = connection.execute(
+            "SELECT id, session_id, role FROM chat_messages WHERE id = ?",
+            (message_id,),
+        ).fetchone()
+        if not msg_row or msg_row["session_id"] != session_id:
+            raise ValueError("找不到對應的對話訊息")
+
+        if rating == "none":
+            connection.execute(
+                "DELETE FROM message_feedback WHERE message_id = ?",
+                (message_id,),
+            )
+            return {"message_id": message_id, "rating": None}
+
+        now = _utc_now_iso()
+        connection.execute(
+            """
+            INSERT INTO message_feedback (message_id, session_id, rating, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(message_id) DO UPDATE SET
+                rating = excluded.rating,
+                updated_at = excluded.updated_at
+            """,
+            (message_id, session_id, rating, now),
+        )
+    return {"message_id": message_id, "rating": rating}
+
+
+def get_session_feedback_map(
+    session_id: str,
+    db_path: str | Path | None = None,
+) -> dict[int, str]:
+    """Return {message_id: rating} for a session."""
+    initialize_database(db_path=db_path, quiet=True)
+    with open_connection(db_path=db_path) as connection:
+        rows = connection.execute(
+            "SELECT message_id, rating FROM message_feedback WHERE session_id = ?",
+            (session_id,),
+        ).fetchall()
+    return {int(r["message_id"]): str(r["rating"]) for r in rows}
 
 
 if __name__ == "__main__":

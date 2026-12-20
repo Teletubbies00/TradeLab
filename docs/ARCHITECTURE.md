@@ -1,6 +1,6 @@
 # TradeLab AI Agent — 系統架構設計文件
 
-> 版本：v0.4.0-m2（M2 Web UI 與交易紀錄管理階段）  
+> 版本：v0.4.1-m3（M3 品質修正與聊天體驗改善階段）  
 > 分支：`feat/final-v1`  
 
 ## 1. 整體架構概觀
@@ -24,9 +24,10 @@ TradeLab 採用單體式 Python 架構，於 Podman 容器內運行 FastAPI + Uv
 |   - Origin Guardrail（拒絕非本機跨來源寫入請求）              |
 |   - Per-Session asyncio.Lock（同 Session 併發保護 409）       |
 |                                                               |
-|  [Service Layer: app/services/trade_service.py]               |
-|   - CSV 預覽驗證（不寫入 DB）、後端重驗匯入、SHA-256 去重     |
-|   - 參數化交易查詢、允許清單排序與分頁                        |
+|  [Service Layer: app/services/]                                |
+|   - trade_service.py: CSV 預覽/匯入/去重、參數化交易查詢        |
+|   - journal_service.py: 日誌草稿/確認/CRUD、候選交易關聯        |
+|   - analytics_service.py: 客觀績效指標、行為統計與診斷整合      |
 |                                                               |
 |  [Entrypoints]                                                |
 |   - uvicorn app.web.app:app (Default Container CMD)           |
@@ -41,11 +42,17 @@ TradeLab 採用單體式 Python 架構，於 Podman 容器內運行 FastAPI + Uv
 |  [Tool Registry: app/tools/]                                  |
 |   - registry.py: ToolSpec, ToolRegistry, ConfirmationGuard    |
 |   - trade_tools.py: calculate_win_rate, get_trade_statistics  |
+|   - journal_tools.py: search_candidate_trades,                |
+|                       prepare_trade_journal, query_trade_journals|
+|   - analytics_tools.py: analyze_trade_performance,            |
+|                         analyze_journal_behavior,             |
+|                         diagnose_trading_issues               |
 |                                                               |
 |  [Persistence: app/database.py]                               |
-|   - Non-destructive Schema Migrations (001, 002, 003)         |
+|   - Non-destructive Schema Migrations (001, 002, 003, 004)    |
 |   - Tables: trades, trade_import_keys,                        |
-|             chat_sessions, chat_messages, schema_migrations   |
+|             chat_sessions, chat_messages, schema_migrations,  |
+|             trade_journals, journal_trade_links, journal_drafts|
 |   - PRAGMA foreign_keys = ON, busy_timeout = 5000             |
 +---------------------------------------------------------------+
 ```

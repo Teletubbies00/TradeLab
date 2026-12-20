@@ -1,0 +1,115 @@
+from typing import Any
+
+from app.services.analytics_service import (
+    analyze_journal_behavior as svc_analyze_journal_behavior,
+    build_diagnosis_context as svc_build_diagnosis_context,
+    get_performance_analysis as svc_get_performance_analysis,
+)
+from app.tools.registry import ToolSpec
+
+
+def analyze_trade_performance(
+    symbol: str | None = None,
+    side: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    timezone_offset_hours: float | None = None,
+) -> dict[str, Any]:
+    """Compute objective trade metrics across symbol, side, and entry hour."""
+    return svc_get_performance_analysis(
+        symbol=symbol,
+        side=side,
+        date_from=date_from,
+        date_to=date_to,
+        timezone_offset_hours=timezone_offset_hours,
+    )
+
+
+def analyze_journal_behavior(
+    symbol: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+) -> dict[str, Any]:
+    """Analyze subjective trade journals, recurring mistakes, and rule compliance metrics."""
+    return svc_analyze_journal_behavior(
+        symbol=symbol,
+        date_from=date_from,
+        date_to=date_to,
+    )
+
+
+def diagnose_trading_issues(
+    symbol: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    timezone_offset_hours: float | None = None,
+) -> dict[str, Any]:
+    """Combine objective trade metrics and subjective journal evidence for personalized diagnosis."""
+    return svc_build_diagnosis_context(
+        symbol=symbol,
+        date_from=date_from,
+        date_to=date_to,
+        timezone_offset_hours=timezone_offset_hours,
+    )
+
+
+ANALYTICS_TOOL_SPECS: list[ToolSpec] = [
+    ToolSpec(
+        name="analyze_trade_performance",
+        description=(
+            "計算進階客觀交易績效指標，包含勝率、總淨損益、平均獲利、平均虧損、"
+            "期望值（expectancy）、Profit Factor、最大回撤、最大連續勝敗筆數，"
+            "以及依商品、多空方向、進場小時之分組統計。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string", "description": "選填，商品代碼"},
+                "side": {"type": "string", "description": "選填，LONG 或 SHORT"},
+                "date_from": {"type": "string", "description": "選填，起始出場日期 YYYY-MM-DD"},
+                "date_to": {"type": "string", "description": "選填，結束出場日期 YYYY-MM-DD"},
+                "timezone_offset_hours": {"type": "number", "description": "選填，分析時區位移小時數"},
+            },
+            "required": [],
+        },
+        handler=analyze_trade_performance,
+        requires_confirmation=False,
+    ),
+    ToolSpec(
+        name="analyze_journal_behavior",
+        description=(
+            "分析主觀交易日誌行為統計，包含常見交易錯誤排行、策略與情緒分佈、"
+            "遵守與未遵守交易規則的績效比較，以及連續虧損後的日誌行為。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string", "description": "選填，商品代碼"},
+                "date_from": {"type": "string", "description": "選填，起始日期 YYYY-MM-DD"},
+                "date_to": {"type": "string", "description": "選填，結束日期 YYYY-MM-DD"},
+            },
+            "required": [],
+        },
+        handler=analyze_journal_behavior,
+        requires_confirmation=False,
+    ),
+    ToolSpec(
+        name="diagnose_trading_issues",
+        description=(
+            "結合客觀交易績效與主觀交易日誌證據，產生個人化交易問題診斷所需之完整數據、"
+            "樣本涵蓋率、資料充足度警告與統計限制。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string", "description": "選填，商品代碼"},
+                "date_from": {"type": "string", "description": "選填，起始日期 YYYY-MM-DD"},
+                "date_to": {"type": "string", "description": "選填，結束日期 YYYY-MM-DD"},
+                "timezone_offset_hours": {"type": "number", "description": "選填，分析時區位移小時數"},
+            },
+            "required": [],
+        },
+        handler=diagnose_trading_issues,
+        requires_confirmation=False,
+    ),
+]
