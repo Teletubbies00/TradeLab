@@ -11,6 +11,7 @@ from app.database import append_message, get_session, get_session_messages, open
 from app.router import RouteDecision, route_intent
 from app.tools import (
     ConfirmationRequiredError,
+    ToolParameterValidationError,
     ToolRegistry,
     create_default_registry,
 )
@@ -411,6 +412,9 @@ def execute_agent(
     confirmed_set = confirmed_tools or set()
     executed_calls: dict[str, tuple[Any, str | None]] = {}
     recovery_events: list[dict[str, Any]] = []
+    tool_recovery_attempts: dict[str, int] = {}
+    pending_tool_recovery: dict[str, dict[str, Any]] = {}
+    succeeded_draft_tools: set[str] = set()
     empty_retry_used = False
     force_final_answer = False
 
@@ -612,19 +616,29 @@ def execute_agent(
                         }
                 else:
                     skipped_all_duplicates = False
-                    observation = active_registry.execute(
-                        name,
-                        parsed_arguments,
-                        confirmed=name in confirmed_set,
-                        context={
-                            "session_id": session_id,
-                            "db_path": db_path,
-                            "raw_user_input": user_input,
-                        },
-                    )
+                    if name in succeeded_draft_tools:
+                        observation = {
+                            "notice": f"工具 {name} 在本輪已成功建立待確認草稿，為避免重複寫入，不再重複執行。",
+                        }
+                    else:
+                        observation = active_registry.execute(
+                            name,
+                            parsed_arguments,
+                            confirmed=name in confirmed_set,
+                            context={
+                                "session_id": session_id,
+                                "db_path": db_path,
+                                "raw_user_input": user_input,
+                            },
+                        )
                     executed_calls[call_key] = (observation, None)
+                    if name in pending_tool_recovery:
+                        rec_evt = pending_tool_recovery.pop(name)
+                        rec_evt["corrected_arguments"] = parsed_arguments
+                        rec_evt["recovery_outcome"] = "recovered"
                     if isinstance(observation, dict) and observation.get("draft_id"):
                         created_drafts.append(observation)
+                        succeeded_draft_tools.add(name)
                     if (
                         name == "diagnose_trading_issues"
                         and isinstance(observation, dict)
@@ -638,6 +652,52 @@ def execute_agent(
                         for md_key in ("verified_research_markdown", "verified_backtest_markdown"):
                             if observation.get(md_key):
                                 verified_market_mds.append(str(observation[md_key]))
+            except ToolParameterValidationError as error:
+                skipped_all_duplicates = False
+                error_text = f"{type(error).__name__}: {error}"
+                attempt = tool_recovery_attempts.get(name, 0) + 1
+                tool_recovery_attempts[name] = attempt
+                can_retry = attempt <= 2 and step_index < active_max_steps
+                rec_entry = {
+                    "step": step_index,
+                    "type": "tool_parameter_recovery",
+                    "tool": name,
+                    "error_category": error.error_category,
+                    "bad_fields": error.bad_fields,
+                    "original_arguments": parsed_arguments,
+                    "corrected_arguments": None,
+                    "error": str(error),
+                    "retry_count": attempt,
+                    "max_retries": 2,
+                    "recovery_outcome": "retry_requested" if can_retry else "exhausted",
+                }
+                recovery_events.append(rec_entry)
+                pending_tool_recovery[name] = rec_entry
+                if can_retry:
+                    observation = {
+                        "error": str(error),
+                        "error_type": type(error).__name__,
+                        "error_category": error.error_category,
+                        "bad_fields": error.bad_fields,
+                        "allowed_parameters": error.allowed_fields,
+                        "parameter_schema": error.schema_summary,
+                        "recovery_hint": (
+                            f"{error.hint}（第 {attempt}/2 次參數修正機會；"
+                            "不可刪除使用者明確條件、不可猜測資料庫 ID；若無法對應請直接向使用者說明原因。）"
+                        ),
+                        "retry_attempt": attempt,
+                        "max_retries": 2,
+                    }
+                else:
+                    observation = {
+                        "error": str(error),
+                        "error_type": type(error).__name__,
+                        "error_category": error.error_category,
+                        "notice": "已達此工具最大參數修正次數（2 次），請直接向使用者清楚說明實際失敗原因。",
+                    }
+                    force_final_answer = True
+                if call_key is not None:
+                    executed_calls[call_key] = (observation, error_text)
             except (
                 ValueError,
                 TypeError,
@@ -648,10 +708,20 @@ def execute_agent(
             ) as error:
                 skipped_all_duplicates = False
                 error_text = f"{type(error).__name__}: {error}"
+                err_cat = "tool_execution_error"
+                if "找不到指定的交易 ID" in str(error) or "找不到" in str(error):
+                    err_cat = "invalid_id"
+                elif isinstance(error, json.JSONDecodeError):
+                    err_cat = "json_parse_error"
                 observation = {
                     "error": str(error),
                     "error_type": type(error).__name__,
+                    "error_category": err_cat,
                 }
+                if name in pending_tool_recovery:
+                    pending_tool_recovery[name]["corrected_arguments"] = parsed_arguments
+                    pending_tool_recovery[name]["recovery_outcome"] = "failed"
+                    pending_tool_recovery.pop(name, None)
                 if call_key is not None:
                     executed_calls[call_key] = (observation, error_text)
 

@@ -298,3 +298,21 @@
   - 本機與 `localhost/tradelab:v1.0.0-rc2` 容器內單元測試：**57/57 通過**（`python -m unittest discover -s tests -p "test_*.py" -v`）。
   - 12 題真實 `qwen3:8b` Benchmark（[`tests/results/v1.0.0-rc2_qwen3_8b.json`](../tests/results/v1.0.0-rc2_qwen3_8b.json)）：**12/12 通過**。
   - 獨立容器（`127.0.0.1:18087`）真實 `qwen3:8b` 跨模組回歸測試：驗證 `A01`（3/3 通過）、`A09`（2/2 通過）、`A10/A11`（策略假設與 `timeframe` 確認通過）、`A14`（FVG 截尾研究通過）、`A17`（無草稿虛假確認攔截通過）、`A18–A20`、`D1`（無效 Replay dataset 拒絕 HTTP 400）、`D2`（停用規則手動掃描與去重）；並如實記錄 `qwen3:8b` 在 `A06`（偶發自填 `trade_ids=[123456]`）、`A12`（猜測 `note_type` 參數）、`A15`（猜測 `stop_loss`/`take_profit` 等參數）上的原生參數幻覺限制。
+
+
+---
+
+## M7 RC3 最後集中缺陷修正與開發者回歸驗證（2026-12-20）
+
+- **開發分支**：`feat/final-v1`
+- **容器映像**：`localhost/tradelab:v1.0.0-rc3`（Image ID: `f1fb9fc9cc6f`）
+- **版本標記**：`APP_VERSION = "1.0.0-rc3"`
+- **核心修正（Phase A–E）**：
+  - **Phase A1/A2**：於 `app/tools/registry.py` 新增結構化 `ToolParameterValidationError`（區分 `unknown_parameter`、`missing_required`、`type_error`、`invalid_enum`、`invalid_id`），並於 `app/agent.py` 建立每工具最多 2 次之參數修正恢復機制（`tool_parameter_recovery`，保存原始/修正參數、錯誤與重試結果，寫入工具不重複建立）；於 `app/router.py` 收斂純查詢需求，排除草稿寫入工具。
+  - **Phase B1/B2**：於 `app/tools/journal_tools.py` 攔截模型臆測之不存在 `trade_ids`（觸發可恢復參數錯誤引導查詢真實候選交易），同時維持「使用者明確提供無效 ID 時不偷偷替換」；於 `tests/test_rc3_fixes.py` 補齊 6 大獨立個人化診斷情境測試。
+  - **Phase C1/C2**：於 `app/tools/strategy_tools.py` 為 `query_strategy_notes` 補齊 `note_type` 與 `status` 合法 Schema 及 `pass_context=True`；`prepare_strategy_note` 針對「尚未驗證」自動設為 `pending_validation`，確認儲存後仍維持待驗證。
+  - **Phase D/E**：於 `app/tools/market_tools.py` 補齊 `run_fvg_backtest` 全部合法參數（`min_fvg_size`、`order_expiry_bars`、`stop_buffer_ticks`、`quantity`、`dataset_name`）與 `pass_context=True`；於 `run_fvg_research` 明確揭露全部偵測樣本數、觀察期限、已觀察事件數、截尾樣本數、分子/分母與排除條件（未改變既有回補率定義）。
+- **開發者驗證結果（2026-12-20）**：
+  - 單元測試（本機與 `localhost/tradelab:v1.0.0-rc3` 容器內）：**64 / 64 通過**。
+  - 12 題真實 `qwen3:8b` Benchmark（[`tests/results/v1.0.0-rc3_qwen3_8b.json`](../tests/results/v1.0.0-rc3_qwen3_8b.json)）：**12 / 12 通過**。
+  - 獨立容器（`127.0.0.1:18088`）真實 `qwen3:8b` 重複與變體驗證（Run ID: `rc3_dev_20261220_205428`）：`A06` **3/3**（含 2 次參數幻覺後自動恢復成功）、`A10` **3/3**、`A11`（`pending_validation` 維持通過）、`A12` **3/3**、`A15` **3/3**、`A09`/`A14`/`A17`/`Variant_NQ_Journal` 通過；草稿跨 Session 隔離（HTTP 403）、重複確認冪等性與容器重啟持久化全數通過；並如實記錄 `Variant_Backtest_Custom`（「做多頭 FVG 回測」）因 `_BACKTEST_RE` 未涵蓋該詞序而未路由回測工具的邊界限制。

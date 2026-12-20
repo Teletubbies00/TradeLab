@@ -6,7 +6,7 @@ from app.services.journal_service import (
     list_journals,
     search_candidate_trades as svc_search_candidate_trades,
 )
-from app.tools.registry import ToolSpec
+from app.tools.registry import ToolParameterValidationError, ToolSpec
 
 
 def search_candidate_trades(
@@ -84,6 +84,34 @@ def prepare_trade_journal(
 
     no_link_requested = bool(re.search(r"(不要關聯|不關聯|暫時不要關聯)", exact_raw_text))
     eff_trade_ids: list[int] = [] if no_link_requested else list(trade_ids or [])
+
+    if eff_trade_ids:
+        # Guard against LLM hallucinating database IDs not mentioned by the user
+        hallucinated = [
+            tid for tid in eff_trade_ids
+            if not re.search(rf"(?<!\d){int(tid)}(?!\d)", exact_raw_text)
+        ]
+        if hallucinated:
+            existing = svc_search_candidate_trades(
+                trade_id=int(hallucinated[0]), limit=1, db_path=db_path
+            )
+            if not existing:
+                raise ToolParameterValidationError(
+                    f"偵測到未在使用者訊息中出現且不存在的交易 ID：{hallucinated}",
+                    error_category="invalid_id",
+                    bad_fields=["trade_ids"],
+                    allowed_fields=[
+                        "journal_type", "title", "journal_date", "raw_text", "summary",
+                        "symbol", "strategy_name", "entry_reason", "exit_reason",
+                        "emotion_state", "followed_rules", "mistakes", "reflection",
+                        "tags", "trade_ids",
+                    ],
+                    hint=(
+                        "使用者未提供交易 ID 數字，嚴禁猜測 trade_ids（例如 123456）。"
+                        "請移除 trade_ids（省略不傳），保留商品、日期、情緒、策略、錯誤與反思，"
+                        "由系統依商品/日期/方向/損益自動比對候選交易或先呼叫 search_candidate_trades。"
+                    ),
+                )
 
     # Suggest a unique candidate link in the draft when user explicitly asked to link
     if not no_link_requested and not eff_trade_ids and "關聯" in exact_raw_text:

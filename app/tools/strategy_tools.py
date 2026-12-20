@@ -49,6 +49,12 @@ def prepare_strategy_note(
     if timeframe and timeframe.strip() and timeframe.strip() not in eff_tags:
         eff_tags.append(timeframe.strip())
 
+    eff_status = (status or "draft").strip() or "draft"
+    if eff_status == "draft" and any(
+        kw in exact_raw_text for kw in ("尚未驗證", "待驗證", "未驗證")
+    ):
+        eff_status = "pending_validation"
+
     payload = {
         "note_type": note_type,
         "title": title,
@@ -67,7 +73,7 @@ def prepare_strategy_note(
         "evidence_limitations": evidence_limitations,
         "evidence_sources": evidence_sources or [],
         "tags": eff_tags,
-        "status": status,
+        "status": eff_status,
         "source": "chat",
     }
 
@@ -99,8 +105,11 @@ def query_strategy_notes(
     status: str | None = None,
     note_type: str | None = None,
     limit: int = 20,
+    *,
+    _context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Query saved strategy and research notes from SQLite."""
+    db_path = (_context or {}).get("db_path")
     res = list_strategy_notes(
         symbol=symbol,
         strategy_name=strategy_name,
@@ -110,6 +119,7 @@ def query_strategy_notes(
         note_type=note_type,
         page=1,
         page_size=max(1, min(int(limit), 50)),
+        db_path=db_path,
     )
     return {
         "total": res["total"],
@@ -117,11 +127,16 @@ def query_strategy_notes(
     }
 
 
-def get_strategy_note_detail(note_id: int) -> dict[str, Any]:
+def get_strategy_note_detail(
+    note_id: int,
+    *,
+    _context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Fetch full details of a specific strategy/research note."""
     if isinstance(note_id, bool) or not isinstance(note_id, int) or note_id <= 0:
         raise ValueError("note_id 必須為正整數")
-    note = get_strategy_note(note_id)
+    db_path = (_context or {}).get("db_path")
+    note = get_strategy_note(note_id, db_path=db_path)
     if not note:
         return {"found": False, "note_id": note_id, "note": None}
     return {"found": True, "note": note}
@@ -245,12 +260,23 @@ STRATEGY_TOOL_SPECS: list[ToolSpec] = [
                 "strategy_name": {"type": "string", "description": "選填，策略名稱"},
                 "tag": {"type": "string", "description": "選填，標籤"},
                 "keyword": {"type": "string", "description": "選填，關鍵字（例如 FVG）"},
+                "status": {
+                    "type": "string",
+                    "enum": ["draft", "pending_validation", "researching", "completed", "archived"],
+                    "description": "選填，研究狀態：draft、pending_validation、researching、completed、archived",
+                },
+                "note_type": {
+                    "type": "string",
+                    "enum": ["strategy", "idea", "hypothesis", "finding"],
+                    "description": "選填，紀錄類型：strategy、idea、hypothesis、finding",
+                },
                 "limit": {"type": "integer", "description": "選填，最多回傳筆數"},
             },
             "required": [],
         },
         handler=query_strategy_notes,
         requires_confirmation=False,
+        pass_context=True,
     ),
     ToolSpec(
         name="get_strategy_note_detail",
@@ -264,6 +290,7 @@ STRATEGY_TOOL_SPECS: list[ToolSpec] = [
         },
         handler=get_strategy_note_detail,
         requires_confirmation=False,
+        pass_context=True,
     ),
     ToolSpec(
         name="prepare_strategy_update",

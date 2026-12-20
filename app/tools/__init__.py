@@ -23,7 +23,12 @@ from app.tools.monitor_tools import (
     query_alert_history,
     query_monitor_rules_and_status,
 )
-from app.tools.registry import ConfirmationRequiredError, ToolRegistry, ToolSpec
+from app.tools.registry import (
+    ConfirmationRequiredError,
+    ToolParameterValidationError,
+    ToolRegistry,
+    ToolSpec,
+)
 from app.tools.strategy_tools import (
     STRATEGY_TOOL_SPECS,
     get_strategy_note_detail,

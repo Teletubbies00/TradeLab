@@ -153,6 +153,16 @@ _FOLLOWUP_RE = re.compile(
     r"(那它|那這|那\s*[a-z0-9]+|它的|這個|改成|換成|再幫我|還有|另外|一樣|同樣|那多單|那空單|勝率是多少)",
     re.IGNORECASE,
 )
+_WRITE_DRAFT_RE = re.compile(
+    r"(記錄|寫一篇|新增|建立|保存|更新|修改|幫我記|幫我寫|幫我建|設定監控|幫我監控|開啟監控|啟用監控|通知我|備註|草稿|整理.*(日誌|反思|策略|規則))",
+    re.IGNORECASE,
+)
+_DRAFT_PREPARE_TOOLS = {
+    "prepare_trade_journal",
+    "prepare_strategy_note",
+    "prepare_strategy_update",
+    "prepare_alert_rule",
+}
 
 
 def _extract_last_tool_intents(history_records: list[dict[str, Any]] | None) -> list[str]:
@@ -257,13 +267,20 @@ def route_intent(
             reasons.append("意圖尚不明確，提供精簡唯讀查詢工具並優先澄清")
 
     # Union selected tools while preserving deterministic order
+    # Phase A2: Restrict draft-creation tools when user intent is purely read-only query/analysis
+    is_write_intent = bool(_WRITE_DRAFT_RE.search(text))
     selected_tools: list[str] = []
     for intent in matched_intents:
         for tool_name in INTENT_TOOLS.get(intent, []):
             if available_tools is not None and tool_name not in available_tools:
                 continue
+            if not is_write_intent and tool_name in _DRAFT_PREPARE_TOOLS:
+                continue
             if tool_name not in selected_tools:
                 selected_tools.append(tool_name)
+
+    if not is_write_intent and any(t in INTENT_TOOLS.get("strategy", []) for t in selected_tools):
+        reasons.append("純查詢需求，僅提供唯讀工具")
 
     hints = [INTENT_HINTS[i] for i in matched_intents if i in INTENT_HINTS]
     prompt_hint = "\n".join(f"- {h}" for h in hints)
