@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from app.database import append_message, get_session, get_session_messages, open_connection
+from app.database import append_message, get_db_path, get_session, get_session_messages, open_connection
 from app.router import RouteDecision, route_intent
 from app.tools import (
     ConfirmationRequiredError,
@@ -19,6 +19,105 @@ from app.tools import (
 
 OLLAMA_URL = os.environ.get("OLLAMA_BASE_URL", "http://172.18.160.1:11435")
 MODEL = os.environ.get("TRADELAB_MODEL", "qwen3:8b")
+
+_SIMPLIFIED_TO_TRADITIONAL = str.maketrans(
+    {
+        "记": "記", "录": "錄", "确": "確", "认": "認", "亏": "虧", "损": "損",
+        "获": "獲", "胜": "勝", "负": "負", "净": "淨", "策": "策", "略": "略",
+        "假": "假", "设": "設", "回": "回", "测": "測", "观": "觀", "察": "察",
+        "样": "樣", "执": "執", "行": "行", "纪": "紀", "律": "律", "进": "進",
+        "场": "場", "出": "出", "错": "錯", "误": "誤", "标": "標", "签": "籤",
+        "情": "情", "绪": "緒", "联": "聯", "关": "關", "联": "聯", "条": "條",
+        "件": "件", "数": "數", "据": "據", "统": "統", "计": "計", "结": "結",
+        "果": "果", "资": "資", "料": "料", "库": "庫", "存": "存", "储": "儲",
+        "草": "草", "稿": "稿", "验": "驗", "证": "證", "研": "研", "究": "究",
+        "交": "交", "易": "易", "报": "報", "告": "告", "单": "單", "笔": "筆",
+        "总": "總", "均": "均", "值": "值", "率": "率", "风": "風", "险": "險",
+        "控": "控", "制": "制", "限": "限", "期": "期", "间": "間", "范": "範",
+        "围": "圍", "说": "說", "明": "明", "显": "顯", "示": "示", "提": "提",
+        "醒": "醒", "警": "警", "建": "建", "议": "議", "思": "思", "考": "考",
+        "应": "應", "该": "該", "须": "須", "必": "必", "无": "無", "法": "法",
+        "仅": "僅", "为": "為", "与": "與", "或": "或", "及": "及", "对": "對",
+        "于": "於", "从": "從", "向": "向", "并": "並", "且": "且", "但": "但",
+        "因": "因", "所": "所", "以": "以", "如": "如", "若": "若", "当": "當",
+        "后": "後", "前": "前", "内": "內", "外": "外", "间": "間", "中": "中",
+        "上": "上", "下": "下", "左": "左", "右": "右", "多": "多", "空": "空",
+        "头": "頭", "长": "長", "短": "短", "高": "高", "低": "低", "大": "大",
+        "小": "小", "新": "新", "旧": "舊", "好": "好", "坏": "壞", "真": "真",
+        "实": "實", "虚": "虛", "伪": "偽", "全": "全", "部": "部", "分": "分",
+        "组": "組", "类": "類", "型": "型", "态": "態", "状": "狀", "况": "況",
+        "问": "問", "题": "題", "答": "答", "案": "案", "编": "編", "号": "號",
+        "名": "名", "称": "稱", "内": "內", "容": "容", "摘": "摘", "要": "要",
+        "详": "詳", "细": "細", "列": "列", "表": "表", "图": "圖", "格": "格",
+        "项": "項", "目": "目", "选": "選", "择": "擇", "筛": "篩", "查": "查",
+        "询": "詢", "搜": "搜", "索": "索", "找": "找", "到": "到", "未": "未",
+        "已": "已", "正": "正", "在": "在", "将": "將", "会": "會", "能": "能",
+        "可": "可", "请": "請", "您": "您", "你": "你", "我": "我", "们": "們",
+        "他": "他", "她": "她", "它": "它", "这": "這", "那": "那", "哪": "哪",
+        "个": "個", "些": "些", "每": "每", "各": "各", "另": "另", "其": "其",
+        "他": "他", "还": "還", "也": "也", "都": "都", "就": "就", "才": "才",
+        "只": "只", "再": "再", "又": "又", "更": "更", "最": "最", "很": "很",
+        "极": "極", "太": "太", "较": "較", "略": "略", "约": "約",
+        "达": "達", "超": "超", "过": "過", "足": "足", "够": "夠", "缺": "缺",
+        "少": "少", "漏": "漏", "补": "補", "充": "充", "添": "添", "加": "加",
+        "删": "刪", "除": "除", "移": "移", "改": "改", "变": "變", "换": "換",
+        "替": "替", "保": "保", "留": "留", "持": "持", "续": "續", "停": "停",
+        "止": "止", "开": "開", "始": "始", "结": "結", "束": "束", "完": "完",
+        "成": "成", "失": "失", "败": "敗", "错": "錯", "误": "誤", "异": "異",
+        "常": "常", "正": "正", "规": "規", "则": "則", "标": "標", "准": "準",
+        "系": "系", "统": "統", "模": "模", "拟": "擬", "真": "真", "实": "實",
+        "历": "歷", "史": "史", "即": "即", "时": "時", "实": "實", "现": "現",
+        "连": "連", "接": "接", "断": "斷", "网": "網", "络": "絡", "服": "服",
+        "务": "務", "器": "器", "端": "端", "口": "口", "路": "路", "径": "徑",
+        "文": "文", "件": "件", "夹": "夾", "目": "目", "录": "錄", "页": "頁",
+        "面": "面", "界": "界", "窗": "窗", "口": "口", "按": "按", "钮": "鈕",
+        "卡": "卡", "片": "片", "点": "點", "击": "擊", "输": "輸", "入": "入",
+        "出": "出", "传": "傳", "送": "送", "收": "收", "取": "取", "得": "得",
+        "给": "給", "予": "予", "帮": "幫", "助": "助", "支": "支", "持": "持",
+        "处": "處", "理": "理", "运": "運", "算": "算", "逻": "邏", "辑": "輯",
+        "价": "價", "格": "格", "线": "線", "棒": "棒", "根": "根",
+        "区": "區", "触": "觸", "及": "及", "补": "補", "满": "滿", "截": "截",
+        "尾": "尾", "排": "排", "除": "除", "纳": "納", "入": "入", "计": "計",
+        "算": "算", "母": "母", "子": "子", "比": "比", "例": "例", "率": "率",
+        "差": "差", "异": "異", "度": "度", "量": "量", "化": "化", "级": "級",
+        "别": "別", "周": "週", "期": "期", "钟": "鐘", "小": "小", "时": "時",
+        "天": "天", "日": "日", "月": "月", "年": "年", "号": "號", "份": "份",
+        "积": "積", "累": "累", "撤": "撤", "退": "退", "滑": "滑", "价": "價",
+        "手": "手", "续": "續", "费": "費", "佣": "佣", "金": "金", "币": "幣",
+        "元": "元", "美": "美", "元": "元", "点": "點", "数": "數", "额": "額",
+        "资": "資", "本": "本", "金": "金", "仓": "倉", "位": "位", "持": "持",
+        "有": "有", "挂": "掛", "单": "單", "限": "限", "市": "市", "价": "價",
+        "止": "止", "损": "損", "盈": "盈", "利": "利", "目": "目", "标": "標",
+        "倍": "倍", "数": "數", "缓": "緩", "冲": "衝", "跳": "跳", "空": "空",
+        "缺": "缺", "口": "口", "歧": "歧", "义": "義", "序": "序", "顺": "順",
+        "监": "監", "控": "控", "警": "警", "报": "報", "通": "通", "知": "知",
+        "轮": "輪", "询": "詢", "启": "啟", "动": "動", "停": "停", "用": "用",
+        "禁": "禁", "止": "止", "允": "允", "许": "許", "限": "限", "制": "制",
+        "隔": "隔", "离": "離", "权": "權", "限": "限", "安": "安", "全": "全",
+        "护": "護", "栏": "欄", "防": "防", "止": "止", "重": "重", "复": "複",
+        "幂": "冪", "等": "等", "性": "性", "错": "錯", "误": "誤", "异": "異",
+        "常": "常", "恢": "恢", "复": "復", "重": "重", "试": "試", "退": "退",
+        "避": "避", "降": "降", "级": "級", "回": "回", "退": "退", "备": "備",
+        "份": "份", "归": "歸", "档": "檔", "封": "封", "存": "存", "导": "導",
+        "入": "入", "出": "出", "转": "轉", "换": "換", "映": "映", "射": "射",
+        "解": "解", "析": "析", "提": "提", "取": "取", "整": "整", "理": "理",
+        "归": "歸", "纳": "納", "总": "總", "结": "結", "推": "推", "论": "論",
+        "因": "因", "果": "果", "关": "關", "系": "係", "相": "相", "关": "關",
+        "独": "獨", "立": "立", "验": "驗", "证": "證", "评": "評", "估": "估",
+        "盲": "盲", "测": "測", "交": "交", "付": "付", "版": "版", "本": "本",
+    }
+)
+
+
+def _to_traditional_chinese(text: str) -> str:
+    """Convert stray simplified Chinese characters in LLM prose to Traditional Chinese, preserving code spans."""
+    if not text:
+        return text
+    parts = re.split(r"(```[\s\S]*?```|`[^`]+`)", text)
+    for idx in range(0, len(parts), 2):
+        parts[idx] = parts[idx].translate(_SIMPLIFIED_TO_TRADITIONAL)
+    return "".join(parts)
+
 
 SYSTEM_PROMPT = (
     "你是 TradeLab AI Agent（個人化交易研究助理），使用繁體中文回答。\n"
@@ -156,7 +255,13 @@ def _build_safe_diagnosis_fallback(diag_obs: dict[str, Any], reasons: list[str])
     subj = diag_obs.get("subjective_behavior", {})
     warnings = diag_obs.get("data_sufficiency_warnings", [])
     mistakes = subj.get("top_mistakes") or []
-    emotions = subj.get("emotion_distribution") or {}
+    emotions = subj.get("by_emotion") or subj.get("emotion_distribution") or {}
+    comp = subj.get("rule_compliance_comparison") or {}
+    yes_grp = comp.get("followed_yes") or {}
+    no_grp = comp.get("followed_no") or {}
+    linked_cnt = int(comp.get("linked_trades_count") or 0)
+    total_cnt = int(overall.get("total") or 0)
+    unlinked_cnt = max(0, total_cnt - linked_cnt)
 
     mistake_str = (
         "、".join(f"{m['mistake']} ({m['count']} 篇)" for m in mistakes[:5])
@@ -171,18 +276,31 @@ def _build_safe_diagnosis_fallback(diag_obs: dict[str, Any], reasons: list[str])
     lines = [
         "### 主觀行為觀察與研究限制（確定性摘要）",
         f"- **分析範圍**：{diag_obs.get('scope_label', '全部交易')}",
-        f"- **客觀樣本**：總計 {overall.get('total', 0)} 筆（獲利 {overall.get('wins', 0)} / 虧損 {overall.get('losses', 0)} / 平手 {overall.get('breakeven', 0)}），整體勝率 {overall.get('win_rate', '無')}%，總淨損益 {overall.get('total_net_pnl', 0)}。",
-        f"- **主觀日誌常見錯誤**：{mistake_str}。",
-        f"- **主觀日誌情緒分佈**：{emotion_str}。",
+        f"- **已知客觀事實**：總計 {total_cnt} 筆（獲利 {overall.get('wins', 0)} / 虧損 {overall.get('losses', 0)} / 平手 {overall.get('breakeven', 0)}），整體勝率 {overall.get('win_rate', '無')}%，總淨損益 {overall.get('total_net_pnl', 0)}，期望值 {overall.get('expectancy', '無')}，Profit Factor {overall.get('profit_factor', '未定義')}，最大回撤 {overall.get('max_drawdown', 0)}。",
+        f"- **使用者自述與行為紀錄**：日誌共 {subj.get('total_journals', 0)} 篇（有遵守 {subj.get('followed_rules_counts', {}).get('yes', 0)} / 未遵守 {subj.get('followed_rules_counts', {}).get('no', 0)} / 未知 {subj.get('followed_rules_counts', {}).get('unknown', 0)}）；常見錯誤：{mistake_str}；情緒分佈：{emotion_str}。",
     ]
-    if not diag_obs.get("can_compare_rule_compliance"):
+    if diag_obs.get("can_compare_rule_compliance"):
+        yes_total = int(yes_grp.get("total") or 0)
+        no_total = int(no_grp.get("total") or 0)
+        yes_pnl = yes_grp.get("total_net_pnl", 0)
+        no_pnl = no_grp.get("total_net_pnl", 0)
         lines.append(
-            "- **規則遵守績效比較**：目前尚無已關聯日誌的客觀交易（已關聯交易 = 0），因此**無法比較**遵守與未遵守規則的客觀損益差異，亦不得將未關聯交易歸因為未遵守規則或特定策略。"
+            f"- **規則遵循分組績效（已關聯 {linked_cnt}/{total_cnt} 筆，涵蓋率 {comp.get('journal_coverage_pct', 0)}%）**："
+            f"遵守規則組 {yes_total} 筆（淨損益 {yes_pnl}）；未遵守規則組 {no_total} 筆（淨損益 {no_pnl}）。"
+            f"其餘 {unlinked_cnt} 筆未關聯交易與 {comp.get('excluded_unknown_journals', 0)} 篇未知規則日誌皆不歸入任一組。"
+        )
+        if yes_total == 0 or no_total == 0:
+            lines.append("- **分組比較限制**：其中一組有效樣本數為 0，無法進行有意義的兩組對比。")
+        elif yes_total < 5 or no_total < 5:
+            lines.append("- **尚未驗證的推論**：目前兩組樣本數極少，僅能呈現表面分佈差異，不得直接推論因果關係或宣稱遵守規則必然獲利。")
+    else:
+        lines.append(
+            "- **規則遵循績效比較**：目前尚無已關聯日誌的客觀交易（已關聯交易 = 0），因此**無法比較**遵守與未遵守規則的客觀損益差異，亦不得將未關聯交易歸因為未遵守規則或特定策略。"
         )
     if warnings:
         lines.append("- **資料限制與注意事項**：" + "；".join(warnings))
     lines.append(
-        "- **後續可驗證方向**：建議先為既有交易補齊日誌關聯，累積至少 10 筆以上樣本後再檢視遵守規則與否的實際績效差異。"
+        "- **後續可驗證方向**：建議持續累積至少 10 筆以上已關聯日誌之交易樣本，再行檢視規則遵循與績效之間的關聯性。"
     )
     lines.append(f"\n> 註：偵測到模型文字敘述存在一致性風險（{'；'.join(reasons)}），已自動切換為後端驗證摘要。")
     return "\n".join(lines)
@@ -378,6 +496,7 @@ def execute_agent(
         available_tools=active_registry.list_names(),
     )
     routing_dict = route_decision.to_dict()
+    routing_dict["db_source"] = Path(get_db_path(db_path)).name
 
     system_content = SYSTEM_PROMPT
     if route_decision.prompt_hint:
@@ -559,6 +678,9 @@ def execute_agent(
                         "detail": confirm_guard,
                     }
                 )
+
+            answer = _to_traditional_chinese(answer)
+            message["content"] = answer
 
             run_result = AgentRunResult(
                 answer=answer,

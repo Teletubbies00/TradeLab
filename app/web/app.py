@@ -115,7 +115,7 @@ from app.web.schemas import (
     SystemStatusResponse,
 )
 
-APP_VERSION = "1.0.0-rc3"
+APP_VERSION = "1.0.0-rc4"
 WRITE_DRAFT_TOOLS = {
     "prepare_trade_journal",
     "prepare_strategy_note",

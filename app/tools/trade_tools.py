@@ -1,8 +1,9 @@
 import sqlite3
 from datetime import date as Date
+from pathlib import Path
 from typing import Any
 
-from app.database import get_connection
+from app.database import get_connection, get_db_path
 from app.tools.registry import ToolSpec
 
 
@@ -30,8 +31,12 @@ def calculate_win_rate(wins: int, total: int) -> dict[str, Any]:
 def get_trade_statistics(
     symbol: str | None = None,
     date: str | None = None,
+    *,
+    _context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Query trade statistics from SQLite with optional symbol and exit date filters."""
+    db_path = (_context or {}).get("db_path")
+    resolved_db_name = Path(get_db_path(db_path)).name
     conditions: list[str] = []
     parameters: list[Any] = []
 
@@ -77,7 +82,7 @@ def get_trade_statistics(
         sql += " WHERE " + " AND ".join(conditions)
 
     try:
-        connection = get_connection(readonly=True)
+        connection = get_connection(db_path=db_path, readonly=True)
         try:
             row = connection.execute(sql, parameters).fetchone()
         finally:
@@ -89,6 +94,7 @@ def get_trade_statistics(
     wins = row["wins"]
 
     return {
+        "db_source": resolved_db_name,
         "symbol": symbol,
         "date": date,
         "has_data": total > 0,
@@ -160,5 +166,6 @@ TRADE_TOOL_SPECS: list[ToolSpec] = [
         },
         handler=get_trade_statistics,
         requires_confirmation=False,
+        pass_context=True,
     ),
 ]

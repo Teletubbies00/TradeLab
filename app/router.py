@@ -138,11 +138,15 @@ _FVG_RESEARCH_RE = re.compile(
     re.IGNORECASE,
 )
 _BACKTEST_RE = re.compile(
-    r"(執行.*回測|幫我回測|回測.*策略|回測多頭|回測空頭|回測一下|歷史回測|回測紀錄|backtest)",
+    r"(回測|backtest|測試.*(fvg|fair\s*value\s*gap|回踩|策略)|比較.*(回測|結果)|兩次回測)",
     re.IGNORECASE,
 )
 _DRAFT_ACTION_RE = re.compile(
     r"(把剛剛.*草稿.*(確認|儲存)|確認儲存.*草稿|儲存剛剛.*草稿|幫我確認.*草稿)",
+    re.IGNORECASE,
+)
+_DRAFT_NEGATION_RE = re.compile(
+    r"(不要確認|不確認|暫時不要|先不要|保留草稿|先保留|別確認|不要儲存|先不儲存|幫我記錄|記錄一篇|寫一篇)",
     re.IGNORECASE,
 )
 _MONITOR_RE = re.compile(
@@ -200,8 +204,9 @@ def route_intent(
     if _GREETING_RE.match(text):
         matched_intents = ["general_chat"]
         reasons.append("一般問候或系統介紹對話")
-    elif _DRAFT_ACTION_RE.match(text) or (
-        ("草稿" in text) and any(k in text for k in ("確認", "儲存")) and len(text) <= 30
+    elif not _DRAFT_NEGATION_RE.search(text) and (
+        _DRAFT_ACTION_RE.match(text)
+        or (("草稿" in text) and any(k in text for k in ("確認", "儲存")) and len(text) <= 30)
     ):
         matched_intents = ["draft_action"]
         reasons.append("使用者要求確認或儲存草稿（須由後端狀態驗證與介面操作）")
@@ -247,6 +252,9 @@ def route_intent(
         if _BACKTEST_RE.search(text):
             matched_intents.append("backtest")
             reasons.append("命中策略回測關鍵字")
+            # Avoid polluting pure backtest/comparison turns with real-trade stats tools
+            if "trade_stats" in matched_intents and not re.search(r"(真實交易|實際交易|我的交易紀錄)", text):
+                matched_intents = [i for i in matched_intents if i != "trade_stats"]
 
         if _MONITOR_RE.search(text):
             matched_intents.append("monitor")

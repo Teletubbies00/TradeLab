@@ -19,13 +19,20 @@ def analyze_trade_performance(
     _context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute objective trade metrics across symbol, side, and entry hour."""
-    db_path = (_context or {}).get("db_path")
+    ctx = _context or {}
+    db_path = ctx.get("db_path")
+    raw_input = (ctx.get("raw_user_input") or "").strip()
+    eff_tz = timezone_offset_hours
+    if raw_input and eff_tz is not None and not re.search(
+        r"(時區|utc|gmt|台北|台灣|taipei|\+\s*8)", raw_input, re.IGNORECASE
+    ):
+        eff_tz = None
     return svc_get_performance_analysis(
         symbol=symbol,
         side=side,
         date_from=date_from,
         date_to=date_to,
-        timezone_offset_hours=timezone_offset_hours,
+        timezone_offset_hours=eff_tz,
         db_path=db_path,
     )
 
@@ -64,6 +71,7 @@ def diagnose_trading_issues(
     eff_date_from = date_from
     eff_date_to = date_to
     eff_symbol = symbol
+    eff_tz = timezone_offset_hours
     if raw_input:
         has_date_mention = bool(
             re.search(
@@ -76,12 +84,14 @@ def diagnose_trading_issues(
             eff_date_to = None
         if eff_symbol and eff_symbol.strip().upper() not in raw_input.upper():
             eff_symbol = None
+        if eff_tz is not None and not re.search(r"(時區|utc|gmt|台北|台灣|taipei|\+\s*8)", raw_input, re.IGNORECASE):
+            eff_tz = None
 
     return svc_build_diagnosis_context(
         symbol=eff_symbol,
         date_from=eff_date_from,
         date_to=eff_date_to,
-        timezone_offset_hours=timezone_offset_hours,
+        timezone_offset_hours=eff_tz,
         db_path=db_path,
     )
 

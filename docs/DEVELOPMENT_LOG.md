@@ -316,3 +316,22 @@
   - 單元測試（本機與 `localhost/tradelab:v1.0.0-rc3` 容器內）：**64 / 64 通過**。
   - 12 題真實 `qwen3:8b` Benchmark（[`tests/results/v1.0.0-rc3_qwen3_8b.json`](../tests/results/v1.0.0-rc3_qwen3_8b.json)）：**12 / 12 通過**。
   - 獨立容器（`127.0.0.1:18088`）真實 `qwen3:8b` 重複與變體驗證（Run ID: `rc3_dev_20261220_205428`）：`A06` **3/3**（含 2 次參數幻覺後自動恢復成功）、`A10` **3/3**、`A11`（`pending_validation` 維持通過）、`A12` **3/3**、`A15` **3/3**、`A09`/`A14`/`A17`/`Variant_NQ_Journal` 通過；草稿跨 Session 隔離（HTTP 403）、重複確認冪等性與容器重啟持久化全數通過；並如實記錄 `Variant_Backtest_Custom`（「做多頭 FVG 回測」）因 `_BACKTEST_RE` 未涵蓋該詞序而未路由回測工具的邊界限制。
+
+
+---
+
+## M7 RC4 最終集中缺陷修復與驗證（2026-12-20）
+
+- **開發分支**：`feat/final-v1`
+- **容器映像**：`localhost/tradelab:v1.0.0-rc4`（Image ID: `af27bafe6373`）
+- **版本標記**：`APP_VERSION = "1.0.0-rc4"`
+- **已完成修正**：
+  - **P0-1 資料庫路徑與隔離**：為 `get_trade_statistics`（`app/tools/trade_tools.py`）與 `query_trade_journals`（`app/tools/journal_tools.py`）補齊 `pass_context=True` 與 `db_path` 綁定，並於工具回傳及 `routing_dict` 記錄安全 `db_source` 名稱，徹底解決明確傳入 `db_path` 卻退回預設庫之串庫問題。
+  - **P0-2 自然語言回測路由與多輪繼承**：擴充 `app/router.py` `_BACKTEST_RE` 支援多樣化詞序（如「做多頭 FVG 回測」、「測試空頭 FVG 回踩策略」）且避免混入真實交易統計工具；於 `app/tools/market_tools.py` `run_fvg_backtest` 實作讀取同 Session 最近一次成功回測快照之多輪參數繼承，並擴充 `query_backtest_runs` 回傳完整比較明細。
+  - **P0-3 個人化診斷事實一致性與 Fallback**：修正 `app/agent.py` `_build_safe_diagnosis_fallback` 讀取 `by_emotion` 鍵名並完整輸出遵守/未遵守規則分組績效、涵蓋率、未關聯交易不歸因聲明與樣本限制；於 `app/tools/analytics_tools.py` 新增 `timezone_offset_hours` 守衛防止模型自行猜測時區。
+  - **P0-4 草稿確認否定語意**：修正 `app/router.py` `_DRAFT_NEGATION_RE` 排除「保留草稿不要確認」等否定語意誤判為 `draft_action`。
+  - **P1-5 日誌反思與臺灣繁體中文**：於 `app/tools/journal_tools.py` 補齊 `reflection` 自動擷取、防止金額誤填為 `exit_reason`、一致化 `FOMO` 情緒標籤；於 `app/agent.py` 加入保護程式碼區塊之輕量簡轉繁轉換。
+- **驗證結果（2026-12-20）**：
+  - 本機與 `localhost/tradelab:v1.0.0-rc4` 容器內單元測試：**69 / 69 通過**（含 `tests/test_rc4_fixes.py` 雙庫並行隔離、多輪回測繼承等 5 項專項測試）。
+  - 獨立 8 筆 `experiment_trades.csv` 資料庫 A3 Benchmark（[`tests/results/v1.0.0-rc4_qwen3_8b.json`](../tests/results/v1.0.0-rc4_qwen3_8b.json)）：**12 / 12 通過**（`db_source: a3_rc4_isolated.db`，T05–T11 全部正確反映 8 筆交易統計）。
+  - 獨立容器（`127.0.0.1:18090`）真實 `qwen3:8b` `B01`–`B22` 與 2 項未使用過自然語言變體（`V01`、`V02`）全部通過，且重啟容器後資料持久化（日誌 3、策略 1、回測 3）完整保留。

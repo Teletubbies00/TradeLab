@@ -75,8 +75,31 @@ def prepare_trade_journal(
             eff_date = f"{int(dm.group(1)):04d}-{int(dm.group(2)):02d}-{int(dm.group(3)):02d}"
 
     eff_emotion = emotion_state
-    if not eff_emotion and re.search(r"\bFOMO\b|害怕錯過", exact_raw_text, re.IGNORECASE):
+    if eff_emotion and re.search(r"害怕錯過", eff_emotion):
         eff_emotion = "FOMO"
+    elif not eff_emotion and re.search(r"\bFOMO\b|害怕錯過", exact_raw_text, re.IGNORECASE):
+        eff_emotion = "FOMO"
+
+    eff_exit_reason = exit_reason
+    if eff_exit_reason and re.match(
+        r"^\s*(?:最後|最終)?\s*(?:虧損|獲利|賠了?|賺了?|損益)\s*[+-]?\d+(?:\.\d+)?\s*$",
+        eff_exit_reason,
+    ):
+        eff_exit_reason = None
+
+    eff_reflection = (reflection or "").strip() or None
+    if not eff_reflection:
+        ref_m = re.search(r"((?:下次|未來|以後)[^。！!\n]+)", exact_raw_text)
+        if ref_m:
+            eff_reflection = ref_m.group(1).strip()
+        elif journal_type == "reflection":
+            cleaned_ref = re.sub(
+                r"(記錄一篇(?:一般)?反思[，,：:\s]*|但?這篇?(?:暫時)?不需要?關聯任何交易[。.]?|建立草稿後.*儲存[。.]?)",
+                "",
+                exact_raw_text,
+            ).strip(" ，,。.")
+            if cleaned_ref:
+                eff_reflection = cleaned_ref
 
     eff_strategy = strategy_name
     if not eff_strategy and re.search(r"\bFVG\b|Fair\s*Value\s*Gap", exact_raw_text, re.IGNORECASE):
@@ -146,11 +169,11 @@ def prepare_trade_journal(
         "symbol": symbol,
         "strategy_name": eff_strategy,
         "entry_reason": entry_reason,
-        "exit_reason": exit_reason,
+        "exit_reason": eff_exit_reason,
         "emotion_state": eff_emotion,
         "followed_rules": followed_rules,
         "mistakes": mistakes or [],
-        "reflection": reflection,
+        "reflection": eff_reflection,
         "tags": tags or [],
         "trade_ids": eff_trade_ids,
         "source": "chat",
@@ -186,8 +209,11 @@ def query_trade_journals(
     date_from: str | None = None,
     date_to: str | None = None,
     limit: int = 20,
+    *,
+    _context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Query confirmed trade journals from SQLite."""
+    db_path = (_context or {}).get("db_path")
     res = list_journals(
         symbol=symbol,
         strategy_name=strategy_name,
@@ -200,6 +226,7 @@ def query_trade_journals(
         date_to=date_to,
         page=1,
         page_size=max(1, min(int(limit), 50)),
+        db_path=db_path,
     )
     return {
         "total": res["total"],
@@ -306,5 +333,6 @@ JOURNAL_TOOL_SPECS: list[ToolSpec] = [
         },
         handler=query_trade_journals,
         requires_confirmation=False,
+        pass_context=True,
     ),
 ]

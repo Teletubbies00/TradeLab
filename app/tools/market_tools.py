@@ -1,6 +1,8 @@
+import json
 from pathlib import Path
 from typing import Any
 
+from app.database import get_session_messages
 from app.services.backtest_engine import (
     list_backtest_runs as svc_list_backtest_runs,
     run_fvg_backtest as svc_run_fvg_backtest,
@@ -143,53 +145,116 @@ def run_fvg_research(
     return compact
 
 
+def _get_last_successful_backtest_context(
+    session_id: str | None,
+    db_path: Path | str | None = None,
+) -> dict[str, Any] | None:
+    """Return dataset and parameters snapshot from the most recent successful backtest in this session."""
+    if not session_id:
+        return None
+    try:
+        msgs = get_session_messages(session_id=session_id, limit=100, db_path=db_path)
+    except Exception:
+        return None
+    for msg in reversed(msgs):
+        if msg.get("role") == "tool" and msg.get("tool_name") == "run_fvg_backtest":
+            raw_content = msg.get("content") or ""
+            try:
+                obs = json.loads(raw_content) if isinstance(raw_content, str) else raw_content
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if (
+                isinstance(obs, dict)
+                and not obs.get("error")
+                and obs.get("run_id")
+                and isinstance(obs.get("parameters"), dict)
+            ):
+                return obs
+    return None
+
+
 def run_fvg_backtest(
     dataset_id: int | None = None,
     dataset_name: str | None = None,
     symbol: str | None = None,
     timeframe: str | None = None,
-    direction: str = "ALL",
-    min_fvg_size: float = 0.0,
-    entry_mode: str = "limit_pullback",
-    entry_level: str = "mid_50",
-    order_expiry_bars: int = 10,
-    stop_buffer_ticks: int = 0,
-    reward_risk_ratio: float = 2.0,
-    max_hold_bars: int = 30,
-    quantity: int = 1,
+    direction: str | None = None,
+    min_fvg_size: float | None = None,
+    entry_mode: str | None = None,
+    entry_level: str | None = None,
+    order_expiry_bars: int | None = None,
+    stop_buffer_ticks: int | None = None,
+    reward_risk_ratio: float | None = None,
+    max_hold_bars: int | None = None,
+    quantity: int | None = None,
     tick_size: float | None = None,
     tick_value: float | None = None,
-    fee_per_side: float = 0.0,
-    slippage_ticks: float = 0.0,
+    fee_per_side: float | None = None,
+    slippage_ticks: float | None = None,
     *,
     _context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run FVG pullback strategy backtest and return deterministic metrics."""
-    db_path = (_context or {}).get("db_path")
+    ctx = _context or {}
+    db_path = ctx.get("db_path")
+    session_id = ctx.get("session_id")
+
+    prev_obs = _get_last_successful_backtest_context(session_id, db_path=db_path)
+    prev_params = (prev_obs or {}).get("parameters") or {}
+    prev_ds = (prev_obs or {}).get("dataset") or {}
+
+    eff_dataset_id = dataset_id
+    if (
+        eff_dataset_id is None
+        and not dataset_name
+        and not symbol
+        and not timeframe
+        and prev_ds.get("id") is not None
+    ):
+        eff_dataset_id = int(prev_ds["id"])
+
     resolved_id = _resolve_dataset_id(
-        dataset_id, symbol, timeframe, dataset_name=dataset_name, db_path=db_path
+        eff_dataset_id, symbol, timeframe, dataset_name=dataset_name, db_path=db_path
     )
+
+    eff_direction = direction if direction is not None else prev_params.get("direction", "ALL")
+    eff_min_fvg_size = min_fvg_size if min_fvg_size is not None else prev_params.get("min_fvg_size", 0.0)
+    eff_entry_mode = entry_mode if entry_mode is not None else prev_params.get("entry_mode", "limit_pullback")
+    eff_entry_level = entry_level if entry_level is not None else prev_params.get("entry_level", "mid_50")
+    eff_order_expiry = order_expiry_bars if order_expiry_bars is not None else prev_params.get("order_expiry_bars", 10)
+    eff_stop_buffer = stop_buffer_ticks if stop_buffer_ticks is not None else prev_params.get("stop_buffer_ticks", 0)
+    eff_rr = reward_risk_ratio if reward_risk_ratio is not None else prev_params.get("reward_risk_ratio", 2.0)
+    eff_max_hold = max_hold_bars if max_hold_bars is not None else prev_params.get("max_hold_bars", 30)
+    eff_qty = quantity if quantity is not None else prev_params.get("quantity", 1)
+    eff_tick_size = tick_size if tick_size is not None else prev_params.get("tick_size")
+    eff_tick_value = tick_value if tick_value is not None else prev_params.get("tick_value")
+    eff_fee = fee_per_side if fee_per_side is not None else prev_params.get("fee_per_side", 0.0)
+    eff_slippage = slippage_ticks if slippage_ticks is not None else prev_params.get("slippage_ticks", 0.0)
+
     res = svc_run_fvg_backtest(
         resolved_id,
-        direction=direction,
-        min_fvg_size=min_fvg_size,
-        entry_mode=entry_mode,
-        entry_level=entry_level,
-        order_expiry_bars=order_expiry_bars,
-        stop_buffer_ticks=stop_buffer_ticks,
-        reward_risk_ratio=reward_risk_ratio,
-        max_hold_bars=max_hold_bars,
-        quantity=quantity,
-        tick_size=tick_size,
-        tick_value=tick_value,
-        fee_per_side=fee_per_side,
-        slippage_ticks=slippage_ticks,
+        direction=eff_direction,
+        min_fvg_size=eff_min_fvg_size,
+        entry_mode=eff_entry_mode,
+        entry_level=eff_entry_level,
+        order_expiry_bars=eff_order_expiry,
+        stop_buffer_ticks=eff_stop_buffer,
+        reward_risk_ratio=eff_rr,
+        max_hold_bars=eff_max_hold,
+        quantity=eff_qty,
+        tick_size=eff_tick_size,
+        tick_value=eff_tick_value,
+        fee_per_side=eff_fee,
+        slippage_ticks=eff_slippage,
         save_run=True,
         db_path=db_path,
     )
     ov = res["summary"]["overall"]
     ds = res["dataset"]
     params = res["parameters"]
+    trades_list = res.get("trades", [])
+    gross_sum = round(sum(float(t.get("gross_pnl", 0.0)) for t in trades_list), 2)
+    cost_sum = round(sum(float(t.get("trading_cost", 0.0)) for t in trades_list), 2)
     md = "\n".join(
         [
             f"### FVG 回踩策略回測摘要（Run #{res['run_id']}｜{ds['symbol']} {ds['timeframe']}）",
@@ -200,6 +265,7 @@ def run_fvg_backtest(
             f"| 規格與成本 | 數量 {params['quantity']} / Buffer {params['stop_buffer_ticks']} ticks | Tick {params['tick_size']}/{params['tick_value']} / 單邊手續費 {params['fee_per_side']} / 滑價 {params['slippage_ticks']} ticks |",
             f"| 回測交易筆數 | {ov['total']} | 獲利 {ov['wins']} / 虧損 {ov['losses']} / 平手 {ov['breakeven']} |",
             f"| 勝率 | {ov['win_rate'] if ov['win_rate'] is not None else '無'}% | 含平手於分母 |",
+            f"| 毛損益 / 交易成本 | {gross_sum} / {cost_sum} | {res['summary']['pnl_unit']} |",
             f"| 淨損益 | {ov['total_net_pnl']} | {res['summary']['pnl_unit']} |",
             f"| Expectancy | {ov['expectancy'] if ov['expectancy'] is not None else '無'} | 每筆平均淨損益 |",
             f"| Profit Factor | {ov['profit_factor'] if ov['profit_factor'] is not None else '未定義'} | {ov.get('profit_factor_note') or '總獲利 / 總虧損'} |",
@@ -210,7 +276,9 @@ def run_fvg_backtest(
         "run_id": res["run_id"],
         "dataset": ds,
         "parameters": params,
+        "inherited_from_run_id": prev_obs.get("run_id") if prev_obs else None,
         "overall": ov,
+        "trades": res.get("trades", []),
         "ambiguous_bar_count": res["summary"]["ambiguous_bar_count"],
         "limitations": res["summary"]["limitations"],
         "verified_backtest_markdown": md,
@@ -234,12 +302,20 @@ def query_backtest_runs(
             "strategy_name": r["strategy_name"],
             "start_time": r["start_time"],
             "end_time": r["end_time"],
+            "parameters": r.get("parameters", {}),
             "overall": r["summary"]["overall"],
+            "pnl_unit": r["summary"].get("pnl_unit"),
+            "ambiguous_bar_count": r["summary"].get("ambiguous_bar_count", 0),
+            "limitations": r["summary"].get("limitations", []),
             "created_at": r["created_at"],
         }
         for r in runs
     ]
-    return {"count": len(compact), "runs": compact}
+    return {
+        "count": len(compact),
+        "runs": compact,
+        "comparison_note": "以上為歷史策略回測結果，與使用者的真實交易紀錄完全隔離；若樣本數極少，不得宣稱已驗證策略長期有效性。",
+    }
 
 
 MARKET_TOOL_SPECS: list[ToolSpec] = [
