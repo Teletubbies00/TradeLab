@@ -260,3 +260,23 @@
   - 匯入 24 根合成 MNQ 15m 資料、手動測試通知回傳 `status=simulated`、建立回放規則並推進回放觸發 1 則 `歷史回放 / 本地模擬通知` FVG 通知。
   - 聊天輸入「幫我監控 MNQ 15 分 K 的多頭 FVG，成立後用 Telegram 通知我。」，`qwen3:8b` 正確呼叫 `prepare_alert_rule` 並渲染草稿確認卡片，確認後正式建立規則 #2；重啟容器後規則與通知歷史完整保留。
   - 實測發現：未提供真實 Telegram Token，因此真實 Telegram 送達尚待使用者填入環境變數後驗證；Yahoo Finance 若傳入 `MNQ`（未加 `=F`）回傳 `insufficient_bars`。
+
+
+---
+
+## 2026-12-20 — Milestone 7（M7）：最終整合修復、比較實驗與期末文件（v1.0.0-rc1）
+
+### 1. M6 Checkpoint 保存
+- 建立 M6 Checkpoint Commit `85ccdb7`（`M6：完成市場行情監控、FVG 型態通知與 Telegram 整合（v0.4.0-m6）`）與本機 Tag `v0.4.0-m6`。
+
+### 2. P0 根因定位與核心修復
+- **Agent 工具選擇退化（19 工具稀釋）**：實作 [`app/router.py`](../app/router.py)（10 類意圖分類、中英文/術語比對、多輪前文繼承、複合任務聯集與模糊澄清安全子集），並於 [`app/agent.py`](../app/agent.py) 精簡 System Prompt、固定 `temperature=0`、記錄路由決策至 Trace 並同步於前端 [`app/static/app.js`](../app/static/app.js)。
+- **小模型參數與迴圈控制**：於 [`app/tools/registry.py`](../app/tools/registry.py) 正規化 `"<nil>"`/`"null"` 哨兵為 `None`；於 `execute_agent()` 攔截相同工具與參數之重複/失敗呼叫並強制收斂。
+- **個人化診斷一致性與參數幻覺**：於 [`app/tools/analytics_tools.py`](../app/tools/analytics_tools.py) 傳遞 `_context.db_path` 並過濾模型自行帶入的未提及日期/商品；於 `app/agent.py` 強化 `_validate_and_sanitize_diagnosis_answer()`，偵測「無虧損推論風控缺失」、「無關聯歸因未遵守」、「Expectancy 寫成 `%` 或混用總淨損益」及「False Breakout」並切換確定性安全摘要。
+- **FVG 研究截尾分母一致性**：於 [`app/services/fvg_research_service.py`](../app/services/fvg_research_service.py) 修正 `first_touch_rate`、`fill_50_rate` 與 `full_fill_rate` 統一排除 `is_censored` 樣本。
+
+### 3. M7 測試與比較實驗結果
+- **自動化測試（`test_m1_core.py` ~ `test_m7_integration.py`）**：本機 **49/49 通過**（`3.653s`），Podman `tradelab:v1.0.0-rc1` 容器內 **49/49 通過**（`2.596s`）。
+- **12 題 Benchmark 對比**：由 M6 `3/12`（0% 必要工具調用）恢復至 **`12/12`（100%）**（[`tests/results/v1.0.0-rc1-r2_qwen3_8b.json`](../tests/results/v1.0.0-rc1-r2_qwen3_8b.json)）。
+- **12 題泛化與複合測試**：**12/12（100%）**（[`tests/results/v1.0.0-rc1_generalization_qwen3_8b.json`](../tests/results/v1.0.0-rc1_generalization_qwen3_8b.json)）。
+- **期末文件產出**：[`docs/TECHNICAL_REPORT.md`](./TECHNICAL_REPORT.md) 與 [`docs/FINAL_INTEGRATION_TEST_REPORT.md`](./FINAL_INTEGRATION_TEST_REPORT.md)。

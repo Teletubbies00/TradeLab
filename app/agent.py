@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sqlite3
 import urllib.request
 from dataclasses import asdict, dataclass, field
@@ -7,6 +8,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from app.database import append_message, get_session, get_session_messages
+from app.router import RouteDecision, route_intent
 from app.tools import (
     ConfirmationRequiredError,
     ToolRegistry,
@@ -18,19 +20,13 @@ OLLAMA_URL = os.environ.get("OLLAMA_BASE_URL", "http://172.18.160.1:11435")
 MODEL = os.environ.get("TRADELAB_MODEL", "qwen3:8b")
 
 SYSTEM_PROMPT = (
-    "你是 TradeLab AI Agent，使用繁體中文回答。\n"
-    "【基本工具與參數規則】\n"
-    "1. 呼叫任何工具前，必須先確認必要參數是否有明確依據；交易總筆數不代表獲利筆數，若只知道其中一個數值，另一個數值仍然是未知的，不得自行猜測或填入相同數字，必須直接詢問使用者。\n"
-    "2. 若使用者明確提供「獲利筆數」與「總交易筆數」要求算勝率，必須呼叫 calculate_win_rate。\n"
-    "3. 若使用者詢問已儲存的交易筆數、總淨損益、整體勝率或特定商品/單日績效，必須呼叫 get_trade_statistics（未指定篩選條件時省略參數；日期以出場日期為準；has_data 為 false 時明確告知無紀錄，不得捏造）。\n"
-    "4. net_pnl、總淨損益、平均獲利/虧損與最大回撤皆為無單位原始數值，回答時直接呈現數字，嚴禁自行加上「美元」、「USD」、「元」或「點」。\n\n"
-    "【日誌、診斷、策略與回測規則】\n"
-    "5. 記錄交易日誌時呼叫 prepare_trade_journal（若未表示不關聯可先呼叫 search_candidate_trades），區分操作指令與交易事實，未提及欄位留空，followed_rules 未明確提及設為 unknown。查詢日誌用 query_trade_journals。\n"
-    "6. 進階績效（期望值、Profit Factor、最大回撤、時段）用 analyze_trade_performance；錯誤與規則比較用 analyze_journal_behavior；綜合診斷用 diagnose_trading_issues。\n"
-    "7. 診斷回答須優先呈現工具回傳的 verified_summary_markdown 數值，區分客觀事實、自述原因與待驗證假設；不將相關性宣稱為因果，不因少數獲利交易宣稱策略成功。\n"
-    "8. 記錄策略研究想法用 prepare_strategy_note / prepare_strategy_update；查詢過去研究想法用 query_strategy_notes / get_strategy_note_detail（查無紀錄不得捏造）。FVG 指 Fair Value Gap。\n"
-    "9. 行情與回測用 list_ohlcv_datasets、run_fvg_research、run_fvg_backtest、query_backtest_runs；缺少行情資料須明確告知，不得捏造回測結果。\n"
-    "10. 市場監控與通知用 query_monitor_rules_and_status、query_alert_history、prepare_alert_rule；建立監控規則僅能產生草稿由使用者確認，不得直接寫入或觸發下單。"
+    "你是 TradeLab AI Agent（個人化交易研究助理），使用繁體中文回答。\n"
+    "核心規則：\n"
+    "1. 必須優先使用提供的工具取得數據或建立草稿，不得心算或捏造數據、交易紀錄或回測結果。\n"
+    "2. 缺少必要參數（例如只有總筆數沒有獲利筆數）時必須直接向使用者澄清，嚴禁猜測或填入相同數字；若使用者未指定商品或日期範圍，選填參數務必省略，嚴禁自行填入年份或日期。\n"
+    "3. net_pnl、總淨損益、平均獲利/虧損與最大回撤皆為無單位原始數值，嚴禁自行加上「美元」、「USD」、「元」或「點」。\n"
+    "4. 區分客觀統計事實、使用者自述原因與待驗證假設；FVG 指 Fair Value Gap；無虧損樣本不代表風險控制良好或缺失。\n"
+    "5. 取得工具結果後請直接整理重點回答，不要重複呼叫相同工具。本系統不提供即時買賣建議或自動下單。"
 )
 
 
@@ -67,6 +63,7 @@ class AgentStepTrace:
     step: int
     tool_calls: list[ToolCallTrace] = field(default_factory=list)
     assistant_content: str = ""
+    routing: dict[str, Any] | None = None
 
 
 @dataclass
@@ -79,6 +76,7 @@ class AgentRunResult:
     new_messages: list[dict[str, Any]]
     session_id: str | None = None
     drafts: list[dict[str, Any]] = field(default_factory=list)
+    routing: dict[str, Any] | None = None
 
     def to_trace_dicts(self) -> list[dict[str, Any]]:
         return [asdict(step) for step in self.steps]
@@ -96,6 +94,7 @@ def call_ollama(
         "messages": messages,
         "stream": False,
         "think": False,
+        "options": {"temperature": 0},
     }
     if tools:
         payload["tools"] = tools
@@ -146,6 +145,101 @@ def trim_history_safely(
     while start_idx < len(history) and history[start_idx].get("role") != "user":
         start_idx += 1
     return history[start_idx:]
+
+
+def _build_safe_diagnosis_fallback(diag_obs: dict[str, Any], reasons: list[str]) -> str:
+    """Build a deterministic, non-contradictory diagnosis report when LLM prose fails consistency checks."""
+    obj = diag_obs.get("objective_performance", {})
+    overall = obj.get("overall", {})
+    subj = diag_obs.get("subjective_behavior", {})
+    warnings = diag_obs.get("data_sufficiency_warnings", [])
+    mistakes = subj.get("top_mistakes") or []
+    emotions = subj.get("emotion_distribution") or {}
+
+    mistake_str = (
+        "、".join(f"{m['mistake']} ({m['count']} 篇)" for m in mistakes[:5])
+        if mistakes
+        else "尚無明確記錄的錯誤標籤"
+    )
+    emotion_str = (
+        "、".join(f"{k} ({v} 篇)" for k, v in emotions.items())
+        if emotions
+        else "尚無明確情緒紀錄"
+    )
+    lines = [
+        "### 主觀行為觀察與研究限制（確定性摘要）",
+        f"- **分析範圍**：{diag_obs.get('scope_label', '全部交易')}",
+        f"- **客觀樣本**：總計 {overall.get('total', 0)} 筆（獲利 {overall.get('wins', 0)} / 虧損 {overall.get('losses', 0)} / 平手 {overall.get('breakeven', 0)}），整體勝率 {overall.get('win_rate', '無')}%，總淨損益 {overall.get('total_net_pnl', 0)}。",
+        f"- **主觀日誌常見錯誤**：{mistake_str}。",
+        f"- **主觀日誌情緒分佈**：{emotion_str}。",
+    ]
+    if not diag_obs.get("can_compare_rule_compliance"):
+        lines.append(
+            "- **規則遵守績效比較**：目前尚無已關聯日誌的客觀交易（已關聯交易 = 0），因此**無法比較**遵守與未遵守規則的客觀損益差異，亦不得將未關聯交易歸因為未遵守規則或特定策略。"
+        )
+    if warnings:
+        lines.append("- **資料限制與注意事項**：" + "；".join(warnings))
+    lines.append(
+        "- **後續可驗證方向**：建議先為既有交易補齊日誌關聯，累積至少 10 筆以上樣本後再檢視遵守規則與否的實際績效差異。"
+    )
+    lines.append(f"\n> 註：偵測到模型文字敘述存在一致性風險（{'；'.join(reasons)}），已自動切換為後端驗證摘要。")
+    return "\n".join(lines)
+
+
+def _validate_and_sanitize_diagnosis_answer(
+    answer: str,
+    diag_obs: dict[str, Any],
+) -> tuple[str, bool, list[str]]:
+    """Verify LLM diagnosis prose against deterministic tool facts."""
+    cleaned = re.sub(r"False\s+Breakout", "Fair Value Gap (FVG)", answer, flags=re.IGNORECASE)
+    reasons: list[str] = []
+
+    obj = diag_obs.get("objective_performance", {})
+    overall = obj.get("overall", {})
+    total_pnl = overall.get("total_net_pnl")
+    avg_win = overall.get("avg_win")
+    expectancy = overall.get("expectancy")
+    losses = int(overall.get("losses") or 0)
+    can_compare = bool(diag_obs.get("can_compare_rule_compliance"))
+
+    # 1. Check no-loss over-inference ("風險控制缺失" when 0 losses)
+    if losses == 0 and re.search(r"(風險控制缺失|風控缺失|止損過大|虧損過大)", cleaned):
+        reasons.append("無虧損樣本卻推論風險控制缺失")
+
+    # 2. Check unlinked journals wrongly attributed to objective trades
+    if not can_compare and re.search(
+        r"(未遵守規則的交易(獲利|虧損|表現)|兩筆交易均未遵守|所有交易.*未遵守規則)",
+        cleaned,
+    ):
+        reasons.append("無已關聯交易卻將客觀交易歸類為未遵守規則")
+
+    # 3. Check total_net_pnl confused with avg_win / expectancy, or expectancy written as %
+    if (
+        total_pnl is not None
+        and avg_win is not None
+        and float(total_pnl) != float(avg_win)
+    ):
+        pnl_str = str(int(total_pnl) if float(total_pnl).is_integer() else total_pnl)
+        if re.search(rf"(平均獲利|Expectancy|期望值)[^\n]{{0,12}}\b{re.escape(pnl_str)}\b", cleaned):
+            reasons.append("混用總淨損益與平均獲利/期望值")
+    if expectancy is not None:
+        exp_str = str(int(expectancy) if float(expectancy).is_integer() else expectancy)
+        if re.search(r"(Expectancy|期望值)[^\n]{0,20}%", cleaned):
+            reasons.append("誤將期望值寫成百分比")
+        else:
+            exp_match = re.search(r"(?:Expectancy|期望值)[^\n0-9-]{0,12}(-?\d+(?:\.\d+)?)", cleaned)
+            if exp_match and float(exp_match.group(1)) != float(expectancy):
+                reasons.append(f"期望值數值與後端 {exp_str} 不一致")
+
+    verified_md = str(diag_obs.get("verified_summary_markdown") or "")
+    if reasons:
+        fallback = _build_safe_diagnosis_fallback(diag_obs, reasons)
+        final_text = f"{verified_md}\n\n---\n\n{fallback}" if verified_md else fallback
+        return final_text, True, reasons
+
+    if verified_md and "### 客觀交易統計摘要" not in cleaned:
+        cleaned = f"{verified_md}\n\n---\n\n{cleaned}"
+    return cleaned, False, []
 
 
 def _persist_turn_messages(
@@ -213,25 +307,46 @@ def execute_agent(
     if active_history_limit > 0:
         loaded_history = trim_history_safely(loaded_history, active_history_limit)
 
+    route_decision: RouteDecision = route_intent(
+        user_input,
+        history_records=loaded_history,
+        available_tools=active_registry.list_names(),
+    )
+    routing_dict = route_decision.to_dict()
+
+    system_content = SYSTEM_PROMPT
+    if route_decision.prompt_hint:
+        system_content = f"{SYSTEM_PROMPT}\n\n【本輪任務指引】\n{route_decision.prompt_hint}"
+
     user_message: dict[str, Any] = {
         "role": "user",
         "content": user_input,
     }
 
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system_content},
         *loaded_history,
         user_message,
     ]
     new_messages: list[dict[str, Any]] = [user_message]
-    tool_schemas = active_registry.get_ollama_tools()
+
+    selected_set = set(route_decision.selected_tools)
+    all_tool_schemas = active_registry.get_ollama_tools()
+    tool_schemas = [
+        schema
+        for schema in all_tool_schemas
+        if schema.get("function", {}).get("name") in selected_set
+    ]
 
     steps_trace: list[AgentStepTrace] = []
     all_tool_names: list[str] = []
     created_drafts: list[dict[str, Any]] = []
     verified_diagnosis_md: str | None = None
+    latest_diagnosis_obs: dict[str, Any] | None = None
     verified_market_mds: list[str] = []
     confirmed_set = confirmed_tools or set()
+    executed_calls: dict[str, tuple[Any, str | None]] = {}
+    force_final_answer = False
 
     TOOL_STATUS_LABELS = {
         "get_trade_statistics": "正在查詢交易紀錄...",
@@ -262,10 +377,11 @@ def execute_agent(
     _emit_status("正在處理問題...")
 
     for step_index in range(1, active_max_steps + 1):
+        tools_for_step = None if force_final_answer else tool_schemas
         if chat_fn is not None:
-            result = chat_fn(messages, tool_schemas)
+            result = chat_fn(messages, tools_for_step)
         else:
-            result = call_ollama(messages, tools=tool_schemas, config=cfg)
+            result = call_ollama(messages, tools=tools_for_step, config=cfg)
 
         message = result["message"]
         messages.append(message)
@@ -275,12 +391,20 @@ def execute_agent(
         step_trace = AgentStepTrace(
             step=step_index,
             assistant_content=message.get("content", "") or "",
+            routing=routing_dict if step_index == 1 else None,
         )
 
         if not raw_tool_calls:
             steps_trace.append(step_trace)
             answer = message.get("content", "") or ""
-            if (
+            if latest_diagnosis_obs is not None:
+                answer, guard_hit, guard_reasons = _validate_and_sanitize_diagnosis_answer(
+                    answer, latest_diagnosis_obs
+                )
+                message["content"] = answer
+                if guard_hit and step_trace.routing is None:
+                    step_trace.routing = {"diagnosis_consistency_guard": guard_reasons}
+            elif (
                 verified_diagnosis_md
                 and "### 客觀交易統計摘要" not in answer
             ):
@@ -304,6 +428,7 @@ def execute_agent(
                 new_messages=new_messages,
                 session_id=session_id,
                 drafts=created_drafts,
+                routing=routing_dict,
             )
             if session_id is not None:
                 _persist_turn_messages(
@@ -314,6 +439,7 @@ def execute_agent(
                 )
             return run_result
 
+        skipped_all_duplicates = True
         for tool_call in raw_tool_calls:
             function = tool_call["function"]
             name = function["name"]
@@ -322,6 +448,7 @@ def execute_agent(
 
             error_text: str | None = None
             parsed_arguments: dict[str, Any] = {}
+            call_key: str | None = None
 
             try:
                 if isinstance(raw_arguments, str):
@@ -331,30 +458,48 @@ def execute_agent(
                 else:
                     raise TypeError("工具參數必須為 JSON 物件")
 
-                observation = active_registry.execute(
-                    name,
-                    parsed_arguments,
-                    confirmed=name in confirmed_set,
-                    context={
-                        "session_id": session_id,
-                        "db_path": db_path,
-                        "raw_user_input": user_input,
-                    },
-                )
-                if isinstance(observation, dict) and observation.get("draft_id"):
-                    created_drafts.append(observation)
-                if (
-                    name == "diagnose_trading_issues"
-                    and isinstance(observation, dict)
-                    and observation.get("verified_summary_markdown")
-                ):
-                    verified_diagnosis_md = str(
-                        observation["verified_summary_markdown"]
+                call_key = f"{name}:{json.dumps(parsed_arguments, sort_keys=True, ensure_ascii=False)}"
+                if call_key in executed_calls:
+                    prev_obs, prev_err = executed_calls[call_key]
+                    if prev_err:
+                        error_text = prev_err
+                        observation = {
+                            "notice": "此工具與相同參數稍早執行失敗，不再重複嘗試；請向使用者說明原因或澄清參數。",
+                            "error": prev_err,
+                        }
+                    else:
+                        observation = {
+                            "notice": "已取得相同工具與相同參數的結果，請勿重複呼叫，請直接根據既有觀察結果回答使用者。",
+                            "cached_observation": prev_obs,
+                        }
+                else:
+                    skipped_all_duplicates = False
+                    observation = active_registry.execute(
+                        name,
+                        parsed_arguments,
+                        confirmed=name in confirmed_set,
+                        context={
+                            "session_id": session_id,
+                            "db_path": db_path,
+                            "raw_user_input": user_input,
+                        },
                     )
-                if isinstance(observation, dict):
-                    for md_key in ("verified_research_markdown", "verified_backtest_markdown"):
-                        if observation.get(md_key):
-                            verified_market_mds.append(str(observation[md_key]))
+                    executed_calls[call_key] = (observation, None)
+                    if isinstance(observation, dict) and observation.get("draft_id"):
+                        created_drafts.append(observation)
+                    if (
+                        name == "diagnose_trading_issues"
+                        and isinstance(observation, dict)
+                        and observation.get("verified_summary_markdown")
+                    ):
+                        latest_diagnosis_obs = observation
+                        verified_diagnosis_md = str(
+                            observation["verified_summary_markdown"]
+                        )
+                    if isinstance(observation, dict):
+                        for md_key in ("verified_research_markdown", "verified_backtest_markdown"):
+                            if observation.get(md_key):
+                                verified_market_mds.append(str(observation[md_key]))
             except (
                 ValueError,
                 TypeError,
@@ -363,11 +508,14 @@ def execute_agent(
                 ConfirmationRequiredError,
                 json.JSONDecodeError,
             ) as error:
+                skipped_all_duplicates = False
                 error_text = f"{type(error).__name__}: {error}"
                 observation = {
                     "error": str(error),
                     "error_type": type(error).__name__,
                 }
+                if call_key is not None:
+                    executed_calls[call_key] = (observation, error_text)
 
             all_tool_names.append(name)
             step_trace.tool_calls.append(
@@ -386,6 +534,9 @@ def execute_agent(
             }
             messages.append(tool_message)
             new_messages.append(tool_message)
+
+        if skipped_all_duplicates and raw_tool_calls:
+            force_final_answer = True
 
         _emit_status("正在整理回答...")
         steps_trace.append(step_trace)

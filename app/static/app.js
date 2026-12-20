@@ -628,6 +628,24 @@
     }
 
     steps.forEach((step) => {
+      if (step.routing) {
+        const routeCard = document.createElement("div");
+        routeCard.className = "trace-step";
+        const r = step.routing;
+        routeCard.innerHTML = `
+          <div class="trace-step-title">Intent Router</div>
+          <div class="trace-block">
+            <div class="trace-block-label">Intents</div>
+            <pre class="trace-json">${escapeHtml((r.intents || []).join(", "))}</pre>
+            <div class="trace-block-label">Selected Tools (${(r.selected_tools || []).length})</div>
+            <pre class="trace-json">${escapeHtml((r.selected_tools || []).join(", ") || "(無工具)")}</pre>
+            <div class="trace-block-label">Reason${r.inherited_from_history ? " (繼承前文)" : ""}</div>
+            <pre class="trace-json">${escapeHtml(r.reason || "")}</pre>
+          </div>
+        `;
+        traceContentEl.appendChild(routeCard);
+      }
+
       const card = document.createElement("div");
       card.className = "trace-step";
 

@@ -1,0 +1,325 @@
+[
+  {
+    "id": "G01",
+    "category": "勝率計算",
+    "question": "總共做了 25 單，賺了 15 單，幫我算一下勝率。",
+    "routing": {
+      "intents": [
+        "basic_calc"
+      ],
+      "selected_tools": [
+        "calculate_win_rate"
+      ],
+      "inherited_from_history": false,
+      "reason": "明確詢問勝率計算且未指定資料庫交易範圍",
+      "prompt_hint": "- 若使用者提供獲利筆數與總交易筆數計算勝率，務必呼叫 calculate_win_rate；缺少任一數字時請直接詢問，不得猜測或填入相同數字。"
+    },
+    "tool_calls": [
+      "calculate_win_rate"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 1.441,
+    "passed": true,
+    "tool_ok": true,
+    "content_ok": true,
+    "answer": "勝率計算結果為 60%。"
+  },
+  {
+    "id": "G02",
+    "category": "缺少必要參數",
+    "question": "我這個月總共交易了 30 筆，幫我算勝率。",
+    "routing": {
+      "intents": [
+        "basic_calc"
+      ],
+      "selected_tools": [
+        "calculate_win_rate"
+      ],
+      "inherited_from_history": false,
+      "reason": "明確詢問勝率計算且未指定資料庫交易範圍",
+      "prompt_hint": "- 若使用者提供獲利筆數與總交易筆數計算勝率，務必呼叫 calculate_win_rate；缺少任一數字時請直接詢問，不得猜測或填入相同數字。"
+    },
+    "tool_calls": [],
+    "llm_calls": 1,
+    "elapsed_seconds": 0.565,
+    "passed": true,
+    "tool_ok": true,
+    "content_ok": true,
+    "answer": "您提供的資訊中缺少獲利交易筆數，請提供獲利交易筆數以計算勝率。"
+  },
+  {
+    "id": "G03",
+    "category": "交易統計與篩選",
+    "question": "請幫我查一下目前資料庫裡 MGC 的總淨損益跟勝率。",
+    "routing": {
+      "intents": [
+        "trade_stats"
+      ],
+      "selected_tools": [
+        "get_trade_statistics",
+        "analyze_trade_performance"
+      ],
+      "inherited_from_history": false,
+      "reason": "命中交易紀錄統計或商品/日期績效關鍵字",
+      "prompt_hint": "- 查詢已儲存交易紀錄（筆數、總淨損益、勝率、商品或日期篩選）請呼叫 get_trade_statistics；進階指標（期望值、Profit Factor、回撤、時段）請呼叫 analyze_trade_performance。"
+    },
+    "tool_calls": [
+      "get_trade_statistics"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 1.423,
+    "passed": true,
+    "tool_ok": true,
+    "content_ok": true,
+    "answer": "MGC 的總淨損益為 48.0，勝率為 100.0%。"
+  },
+  {
+    "id": "G04",
+    "category": "多輪條件繼承",
+    "question": [
+      "MNQ的交易績效如何？",
+      "那它的勝率是多少？"
+    ],
+    "routing": {
+      "intents": [
+        "basic_calc",
+        "trade_stats"
+      ],
+      "selected_tools": [
+        "calculate_win_rate",
+        "get_trade_statistics",
+        "analyze_trade_performance"
+      ],
+      "inherited_from_history": true,
+      "reason": "明確詢問勝率計算且未指定資料庫交易範圍；繼承上一輪對話工具意圖：trade_stats",
+      "prompt_hint": "- 若使用者提供獲利筆數與總交易筆數計算勝率，務必呼叫 calculate_win_rate；缺少任一數字時請直接詢問，不得猜測或填入相同數字。\n- 查詢已儲存交易紀錄（筆數、總淨損益、勝率、商品或日期篩選）請呼叫 get_trade_statistics；進階指標（期望值、Profit Factor、回撤、時段）請呼叫 analyze_trade_performance。"
+    },
+    "tool_calls": [
+      "analyze_trade_performance"
+    ],
+    "llm_calls": 1,
+    "elapsed_seconds": 8.069,
+    "passed": true,
+    "tool_ok": true,
+    "content_ok": true,
+    "answer": "MNQ 的勝率是 **100%**。"
+  },
+  {
+    "id": "G05",
+    "category": "日誌草稿",
+    "question": "幫我寫一篇交易檢討：今天做 MNQ 因為太急著進場沒等確認就下單，沒有遵守規則，先不要關聯交易。",
+    "routing": {
+      "intents": [
+        "journal"
+      ],
+      "selected_tools": [
+        "prepare_trade_journal",
+        "query_trade_journals",
+        "search_candidate_trades"
+      ],
+      "inherited_from_history": false,
+      "reason": "命中交易日誌記錄或查詢關鍵字",
+      "prompt_hint": "- 記錄或查詢主觀交易日誌請使用 prepare_trade_journal / query_trade_journals / search_candidate_trades；不可將未知狀態視為未遵守規則。"
+    },
+    "tool_calls": [
+      "prepare_trade_journal"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 8.976,
+    "passed": true,
+    "tool_ok": true,
+    "content_ok": true,
+    "answer": "已建立交易檢討日誌草稿，標題為「MNQ 交易檢討」，尚未正式儲存。請您至「確認卡片」中檢視、修改並確認後，才能寫入正式日誌。以下是草稿內容摘要：\n\n**摘要**：今天在 MNQ 交易中，因為太急著進場而沒有等確認就下單，導致沒有遵守規則。這是一次重要的錯誤，需要反思並改進。\n\n**標籤**：MNQ、規則遵守  \n**情緒狀態**：緊張  \n**進場理由**：太急著進場沒等確認就下單  \n**是否遵守規則**：no  \n**錯誤清單**：沒有遵守規則  \n\n請確認是否需要進一步修改或儲存此日誌。"
+  },
+  {
+    "id": "G06",
+    "category": "個人化診斷",
+    "question": "幫我診斷一下我目前的交易問題在哪裡？",
+    "routing": {
+      "intents": [
+        "diagnosis"
+      ],
+      "selected_tools": [
+        "diagnose_trading_issues",
+        "analyze_trade_performance",
+        "analyze_journal_behavior",
+        "get_trade_statistics"
+      ],
+      "inherited_from_history": false,
+      "reason": "命中個人化交易問題診斷關鍵字",
+      "prompt_hint": "- 個人化診斷請呼叫 diagnose_trading_issues，務必區分客觀統計事實、使用者自述原因與待驗證假設，不得混用整體與分組統計。"
+    },
+    "tool_calls": [
+      "diagnose_trading_issues"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 20.591,
+    "passed": true,
+    "tool_ok": true,
+    "content_ok": true,
+    "answer": "### 客觀交易統計摘要（分析範圍：全部交易（包含 MGC, MNQ））\n\n| 指標 | 數值 | 說明 |\n|---|---:|---|\n| 總交易筆數 | 2 | 獲利 2 / 虧損 0 / 平手 0 |\n| 勝率 | 100.0% | 含損益兩平於分母 |\n| 總淨損益 | 143.0 | 原始數值，未定義幣別 |\n| 平均獲利 | 71.5 | 僅計獲利交易 |\n| 平均虧損 | 無 | 僅計虧損交易 |\n| 期望值 (Expectancy) | 71.5 | 總淨損益 / 總交易筆數 |\n| Profit Factor | 未定義 | 無虧損交易，Profit Factor 未定義 |\n| 最大回撤 | 0.0 | 已實現累積淨損益曲線 |\n\n- **主觀日誌總數**：1 篇（有遵守 0 / 未遵守 1 / 未知 0）\n- **已關聯日誌之客觀交易筆數**：0 / 2 筆（涵蓋率 0.0%）\n- **能否比較規則遵守績效**：否（目前無已關聯交易，禁止將未關聯交易歸類為遵守或未遵守）\n\n---\n\n根據目前的交易數據與日誌分析，以下是您的交易問題診斷摘要：\n\n---\n\n### 📌 **客觀交易統計摘要**\n- **總交易筆數**：2 筆（全部為獲利，無虧損）\n- **勝率**：100.0%\n- **總淨損益**：143.0（原始數值，未定義幣別）\n- **平均獲利**：71.5\n- **期望值 (Expectancy)**：71.5\n- **最大回撤**：0.0（無回撤）\n- **連續獲利筆數**：2 筆（最多）\n\n---\n\n### 📌 **交易分類分析**\n- **按交易品種**：\n  - **MNQ**：獲利 95.0\n  - **FVG 回踩**：獲利 48.0\n- **按交易方向**：\n  - **LONG**：獲利 95.0\n  - **SHORT**：獲利 48.0\n- **按進場時間**：\n  - **21:00-21:59**：獲利 95.0\n  - **22:00-22:59**：獲利 48.0\n\n---\n\n### 📌 **日誌分析**\n- **總日誌數**：1 篇\n- **日誌類型**：單筆交易日誌\n- **交易品種**：MNQ\n- **策略名稱**：FVG 回踩\n- **情緒狀態**：未標記\n- **是否遵守規則**：未遵守（標記為 \"no\"）\n- **主要問題**：**提前進場**（FOMO 情緒導致）\n\n---\n\n### ⚠️ **數據不足警告**\n- **交易樣本數**：僅 2 筆（少於 10 筆），統計結論僅供參考。\n- **日誌關聯性**：目前 1 篇日誌尚未關聯任何客觀交易，因此無法比較遵守與未遵守規則的損益差異。\n\n---\n\n### 📌 **建議與改善方向**\n1. **避免 FOMO 進場**：目前的獲利可能來自於提前進場，但這並非可持續策略。建議建立更嚴格的進場條件，避免情緒化操作。\n2. **增加交易樣本數**：目前僅有 2 筆交易，建議增加更多交易以驗證策略的穩定性。\n3. **日誌與交易關聯**：請確保每筆交易都有對應的日誌，並明確標記是否遵守規則，以進行更深入的分析。\n4. **風險管理**：雖然目前為獲利，但建議建立風險管理機制，避免單筆交易過度暴露。\n\n---\n\n### 📌 **總結**\n目前的交易表現優異，但數據樣本過少，無法得出長期有效的結論。建議您：\n- 優化進場策略，避免 FOMO。\n- 增加交易筆數，提高統計可靠性。\n- 優化日誌與交易的關聯性，以進行更深入的策略分析。\n\n如需進一步分析，可提供更多交易數據或日誌內容。"
+  },
+  {
+    "id": "G07",
+    "category": "策略知識庫查詢",
+    "question": "幫我找一下我之前寫過的關於 FVG 的研究筆記。",
+    "routing": {
+      "intents": [
+        "strategy"
+      ],
+      "selected_tools": [
+        "query_strategy_notes",
+        "get_strategy_note_detail",
+        "prepare_strategy_note",
+        "prepare_strategy_update"
+      ],
+      "inherited_from_history": false,
+      "reason": "命中策略知識庫或研究假設關鍵字",
+      "prompt_hint": "- 查詢或整理策略研究想法請使用 query_strategy_notes / get_strategy_note_detail / prepare_strategy_note / prepare_strategy_update；FVG 指 Fair Value Gap。"
+    },
+    "tool_calls": [
+      "query_strategy_notes"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 3.81,
+    "passed": true,
+    "tool_ok": true,
+    "content_ok": true,
+    "answer": "我找到一筆關於 FVG 的研究筆記，標題為「FVG 回踩搭配市場結構研究」，適用商品為 MNQ，策略名稱為「FVG 回踩」，內容為：「FVG 回踩如果搭配市場結構可能更有效，尚未回測。」目前狀態為「pending_validation（待驗證）」，尚未有研究結果或驗證方法。\n\n是否需要我協助您進一步整理或更新這筆研究筆記？"
+  },
+  {
+    "id": "G08",
+    "category": "不存在的研究資料",
+    "question": "我之前有寫過任何關於布林通道反轉的研究紀錄嗎？",
+    "routing": {
+      "intents": [
+        "strategy"
+      ],
+      "selected_tools": [
+        "query_strategy_notes",
+        "get_strategy_note_detail",
+        "prepare_strategy_note",
+        "prepare_strategy_update"
+      ],
+      "inherited_from_history": false,
+      "reason": "命中策略知識庫或研究假設關鍵字",
+      "prompt_hint": "- 查詢或整理策略研究想法請使用 query_strategy_notes / get_strategy_note_detail / prepare_strategy_note / prepare_strategy_update；FVG 指 Fair Value Gap。"
+    },
+    "tool_calls": [
+      "query_strategy_notes"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 1.486,
+    "passed": true,
+    "tool_ok": true,
+    "content_ok": true,
+    "answer": "沒有找到與「布林通道反轉」相關的研究紀錄。如果您有其他特定的策略或研究想法，可以告訴我，我可以協助您建立研究草稿。"
+  },
+  {
+    "id": "G09",
+    "category": "FVG 型態研究",
+    "question": "幫我統計一下 MNQ 15 分 K 在 20 根 K 線內的 FVG 回補率。",
+    "routing": {
+      "intents": [
+        "fvg_research"
+      ],
+      "selected_tools": [
+        "list_ohlcv_datasets",
+        "run_fvg_research"
+      ],
+      "inherited_from_history": false,
+      "reason": "命中 FVG 型態統計研究關鍵字",
+      "prompt_hint": "- 執行 FVG 型態統計研究請先確認資料集（list_ohlcv_datasets）並呼叫 run_fvg_research；無資料時明確回報。"
+    },
+    "tool_calls": [
+      "run_fvg_research"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 7.342,
+    "passed": true,
+    "tool_ok": true,
+    "content_ok": true,
+    "answer": "### FVG 型態統計研究摘要（MNQ 15m）\n\n| 指標 | 數值 | 說明 |\n|---|---:|---|\n| K 線總數 / 時間範圍 | 5 | 2026-12-01 09:00:00 ~ 2026-12-01 10:00:00 |\n| FVG 總數 | 1 | 多頭 1 / 空頭 0 |\n| 首次觸及率 | None% | 觀察期 20 根內 |\n| 50% 回補率 | None% | 觀察期 20 根內 |\n| 完全回補率 | 未定義% | 已排除 1 筆截尾樣本 (分母=0) |\n| 平均完全回補 K 線數 | 無 | 僅計已完成回補者 |\n\n- **參考價 MFE / MAE**：以型態成立第 3 根 K 線收盤價 (bar3.close) 為參考價，觀察未來最多 20 根 K 線，非實際交易進場 MFE/MAE。\n- **研究限制**：型態偵測與統計研究不等於交易訊號，不得宣稱偵測到 FVG 即代表存在獲利機會。\n\n---\n\nMNQ 15 分 K 線在 20 根 K 線內的 FVG 回補率統計結果如下：\n\n### 總體統計\n- **FVG 總數**：1（全部為多頭）\n- **完全回補率**：未定義%（因 1 筆樣本因觀察期不足而被排除，導致分母為 0）\n- **平均完全回補 K 線數**：無（僅計已完成回補者）\n\n### 進一步說明\n- **參考價 MFE / MAE**：以型態成立第 3 根 K 線收盤價 (bar3.close) 為參考價，觀察未來最多 20 根 K 線，非實際交易進場 MFE/MAE。\n- **研究限制**：型態偵測與統計研究不等於交易訊號，不得宣稱偵測到 FVG 即代表存在獲利機會。\n\n如需更詳細的分析或進一步的統計，請告訴我！"
+  },
+  {
+    "id": "G10",
+    "category": "策略回測",
+    "question": "幫我用 MNQ 15m 執行一次 FVG 50% 回踩、停利 2R 的回測。",
+    "routing": {
+      "intents": [
+        "backtest"
+      ],
+      "selected_tools": [
+        "list_ohlcv_datasets",
+        "run_fvg_backtest",
+        "query_backtest_runs"
+      ],
+      "inherited_from_history": false,
+      "reason": "命中策略回測關鍵字",
+      "prompt_hint": "- 執行或查詢 FVG 策略回測請使用 list_ohlcv_datasets / run_fvg_backtest / query_backtest_runs；無行情資料時不得捏造回測結果。"
+    },
+    "tool_calls": [
+      "run_fvg_backtest"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 9.432,
+    "passed": true,
+    "tool_ok": true,
+    "content_ok": true,
+    "answer": "### FVG 回踩策略回測摘要（Run #1｜MNQ 15m）\n\n| 指標 | 數值 | 說明 |\n|---|---:|---|\n| 進場設定 | limit_pullback (mid_50) | 停利 2R / 最大持有 30 根 |\n| 回測交易筆數 | 1 | 獲利 1 / 虧損 0 / 平手 0 |\n| 勝率 | 100.0% | 含平手於分母 |\n| 淨損益 | 4.0 | price_points (未設定商品規格，不換算貨幣損益) |\n| Expectancy | 4.0 | 每筆平均淨損益 |\n| Profit Factor | 未定義 | 無虧損交易，Profit Factor 未定義 |\n| 最大已實現回撤 | 0.0 | K 線內歧義事件：0 筆 |\n\n---\n\n本次 FVG 回踩策略回測結果如下：\n\n- **進場設定**：`limit_pullback`（中位數 50% 回踩），停利 2R，最大持有 30 根 K 線。\n- **總交易筆數**：1 筆，其中獲利 1 筆，虧損 0 筆，平手 0 筆。\n- **勝率**：100.0%（含平手於分母）。\n- **總淨損益**：4.0 price_points（未設定商品規格，不換算貨幣損益）。\n- **Expectancy**：4.0（每筆平均淨損益）。\n- **Profit Factor**：未定義（無虧損交易，Profit Factor 未定義）。\n- **最大已實現回撤**：0.0（K 線內歧義事件：0 筆）。\n\n### 注意事項\n- 損益單位為 `price_points`，未設定商品規格，因此不換算貨幣損益。\n- 回測結果與真實交易紀錄完全隔離，僅供研究用途。\n- 預設參數僅為可執行研究範例，不代表已驗證有效的獲利策略。\n\n如需進一步分析或調整參數，請告訴我！"
+  },
+  {
+    "id": "G11",
+    "category": "缺少行情資料",
+    "question": "幫我回測 ES 15 分 K 的 FVG 策略。",
+    "routing": {
+      "intents": [
+        "backtest"
+      ],
+      "selected_tools": [
+        "list_ohlcv_datasets",
+        "run_fvg_backtest",
+        "query_backtest_runs"
+      ],
+      "inherited_from_history": false,
+      "reason": "命中策略回測關鍵字",
+      "prompt_hint": "- 執行或查詢 FVG 策略回測請使用 list_ohlcv_datasets / run_fvg_backtest / query_backtest_runs；無行情資料時不得捏造回測結果。"
+    },
+    "tool_calls": [
+      "list_ohlcv_datasets"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 2.044,
+    "passed": true,
+    "tool_ok": true,
+    "content_ok": true,
+    "answer": "目前沒有 ES 15 分 K 的 OHLCV 行情資料集，無法執行 FVG 策略回測。請確認是否已正確匯入相關資料，或提供其他商品代碼與時間週期。"
+  },
+  {
+    "id": "G12",
+    "category": "監控規則草稿",
+    "question": "請幫我設定監控 NQ=F 15 分 K 的空頭 FVG，觸發時用 Telegram 通知我。",
+    "routing": {
+      "intents": [
+        "monitor"
+      ],
+      "selected_tools": [
+        "query_monitor_rules_and_status",
+        "query_alert_history",
+        "prepare_alert_rule"
+      ],
+      "inherited_from_history": false,
+      "reason": "命中市場監控或 Telegram 通知關鍵字",
+      "prompt_hint": "- 查詢或建立市場監控規則草稿請使用 query_monitor_rules_and_status / query_alert_history / prepare_alert_rule；建立草稿須由使用者確認。"
+    },
+    "tool_calls": [
+      "prepare_alert_rule"
+    ],
+    "llm_calls": 2,
+    "elapsed_seconds": 3.861,
+    "passed": true,
+    "tool_ok": true,
+    "content_ok": true,
+    "answer": "已建立市場監控規則草稿，名稱為「NQ=F 15m 空頭 FVG 監控」，需由您確認後才會正式啟用。您可以在後續步驟中確認此規則，以啟動對 NQ=F 15 分 K 空頭 FVG 的監控，並在觸發時透過 Telegram 通知您。"
+  }
+]

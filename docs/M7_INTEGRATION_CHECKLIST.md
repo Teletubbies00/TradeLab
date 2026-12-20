@@ -27,3 +27,17 @@
 - [ ] **M6 19 工具稀釋 Benchmark 退化（`v0.4.0-m6_qwen3_8b.json`）**：當註冊工具擴增至 19 個後，`qwen3:8b` 在 T05~T07 誤稱無查詢工具、T08~T12 誤選 `query_backtest_runs`；M7 需實作依意圖分類之精簡工具子集路由。
 - [ ] **Yahoo Finance 期貨代碼對應**：實測 `NQ=F` 可成功取得 345 根 K 線，但直接輸入 `MNQ` 無法取得行情；需於文件或介面提示 Yahoo Finance 商品代碼格式（如 `NQ=F`、`GC=F`）。
 - [ ] **真實 Telegram Token 實機送達驗證**：M6 測試階段已驗證 Mock Telegram 成功/失敗/逾時與未設定 Token 本地模擬，真實 Telegram Bot 訊息送達待使用者設定個人 Token 與 Chat ID 後驗證。
+
+
+---
+
+## 三、M7 整合修復與覆核結果（2026-12-20）
+
+- [x] **M5/M6 工具稀釋與迴圈問題**：已實作 `app/router.py` Intent Router、固定 `temperature=0`、`registry.py` `<nil>` 正規化與重複/失敗呼叫攔截，12 題 Benchmark 恢復 `12/12`（`v1.0.0-rc1-r2_qwen3_8b.json`）。
+- [x] **M5 Trace 面板同步**：已於 `app/static/app.js` 支援渲染 `Intent Router` 與各步追蹤。
+- [x] **M3 個人化診斷一致性格核**：已過濾未提及日期/商品參數幻覺並強化 Expectancy / 無虧損 / 未關聯歸因護欄（`test_m7_integration.py` + `G06` 通過）。
+- [x] **M5 FVG 截尾分母與進場當根歧義**：已統一 3 項回補率排除 `is_censored` 樣本並新增進場當根 TP 歧義測試。
+- [x] **M6 NQ vs MNQ 區分**：已驗證 `YahooFinanceFeed` 不無聲混用 `MNQ` 與 `NQ=F`。
+- [x] **10~20 題整合測試與技術報告**：已完成 `docs/FINAL_INTEGRATION_TEST_REPORT.md`（15 題）與 `docs/TECHNICAL_REPORT.md`。
+- [ ] **真實 Telegram Token 實機送達驗證**：待使用者填入個人 Token 與 Chat ID 後進行實機收訊驗證。
+- [ ] **Windows Podman Machine 冷啟動實測**：啟動腳本已包含狀態檢查與啟動邏輯，僅實際於已運行環境執行。

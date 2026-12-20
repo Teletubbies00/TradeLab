@@ -24,18 +24,23 @@ def _summarize_fvg_group(
             "avg_ref_mae_points": None,
         }
 
-    # Exclude censored samples from full_fill_rate denominator to avoid bias
+    # Exclude censored samples consistently from all completion/touch rate denominators
+    # so incomplete observation windows never bias touch or fill rates downward.
     uncensored = [p for p in items if not p["is_censored"]]
     denom_uncensored = len(uncensored)
 
-    touched = sum(1 for p in items if p["first_touch_time"] is not None)
-    fill_50 = sum(1 for p in items if p["fill_50_time"] is not None)
+    touched_uncensored = sum(
+        1 for p in uncensored if p["first_touch_time"] is not None
+    )
+    fill_50_uncensored = sum(
+        1 for p in uncensored if p["fill_50_time"] is not None
+    )
     full_filled_uncensored = sum(
         1 for p in uncensored if p["full_fill_time"] is not None
     )
     fill_bars = [
         p["full_fill_bars"]
-        for p in items
+        for p in uncensored
         if p["full_fill_bars"] is not None
     ]
 
@@ -43,8 +48,16 @@ def _summarize_fvg_group(
         "total": total,
         "completed_observation_count": denom_uncensored,
         "censored_count": total - denom_uncensored,
-        "first_touch_rate": round(touched / total * 100, 2),
-        "fill_50_rate": round(fill_50 / total * 100, 2),
+        "first_touch_rate": (
+            round(touched_uncensored / denom_uncensored * 100, 2)
+            if denom_uncensored > 0
+            else None
+        ),
+        "fill_50_rate": (
+            round(fill_50_uncensored / denom_uncensored * 100, 2)
+            if denom_uncensored > 0
+            else None
+        ),
         "full_fill_rate": (
             round(full_filled_uncensored / denom_uncensored * 100, 2)
             if denom_uncensored > 0

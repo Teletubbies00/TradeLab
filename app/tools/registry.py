@@ -75,6 +75,15 @@ class ToolRegistry:
             )
 
         required_fields = spec.parameters.get("required", [])
+        required_set = set(required_fields)
+        for key, val in list(parsed_args.items()):
+            if (
+                key not in required_set
+                and isinstance(val, str)
+                and val.strip().lower() in {"<nil>", "nil", "null", "none", "<null>"}
+            ):
+                parsed_args[key] = None
+
         for field_name in required_fields:
             if field_name not in parsed_args or parsed_args[field_name] is None:
                 raise ValueError(f"缺少必要參數：{field_name}")

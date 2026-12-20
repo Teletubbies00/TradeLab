@@ -164,3 +164,32 @@ $env:TELEGRAM_CHAT_ID="你的_Chat_ID"
 - **歷史回放（`replay`）**：使用已匯入之 OHLCV 資料集逐步回放，適合離線驗證 FVG 偵測與通知格式。
 - **CSV 輪詢（`polling_csv`）**：定期讀取指定 CSV 檔案並自動排除尾端未收盤 K 線。
 - **Yahoo Finance（`yahoo_finance`）**：公開延遲行情，請輸入 Yahoo 代碼（例如那斯達克期貨 `NQ=F`、黃金期貨 `GC=F`）；預設僅檢查已收盤 K 線，通知僅代表型態成立，不構成交易建議。
+
+
+---
+
+## 7. TradeLab v1.0.0-rc1 最終候選版本啟動與驗收指南
+
+### 建置與啟動（PowerShell 5.1）
+```powershell
+podman build -t tradelab:v1.0.0-rc1 .
+.\scripts\start_web.ps1 -Image tradelab:v1.0.0-rc1
+```
+啟動後請於本機瀏覽器開啟：`http://127.0.0.1:8000`（預設僅對 `127.0.0.1` 開放，請勿直接暴露於公開網路）。
+
+### 測試指令
+```powershell
+# 本機完整單元與 API 測試（49 項）
+python -m unittest discover -s tests -p "test_*.py" -v
+
+# Podman 容器內完整測試（49 項）
+podman run --rm `
+  -v "${PWD}/tests:/app/tests:ro" `
+  -v "${PWD}/data/experiment_trades.csv:/app/data/experiment_trades.csv:ro" `
+  tradelab:v1.0.0-rc1 python -m unittest discover -s tests -p "test_*.py" -v
+```
+
+### 期末文件索引
+- [期末技術報告草稿（含技術選型表）](docs/TECHNICAL_REPORT.md)
+- [期末正式整合測試與架構比較報告](docs/FINAL_INTEGRATION_TEST_REPORT.md)
+- [M7 整合檢查待辦清單](docs/M7_INTEGRATION_CHECKLIST.md)

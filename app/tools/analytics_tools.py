@@ -1,3 +1,4 @@
+import re
 from typing import Any
 
 from app.services.analytics_service import (
@@ -14,14 +15,18 @@ def analyze_trade_performance(
     date_from: str | None = None,
     date_to: str | None = None,
     timezone_offset_hours: float | None = None,
+    *,
+    _context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute objective trade metrics across symbol, side, and entry hour."""
+    db_path = (_context or {}).get("db_path")
     return svc_get_performance_analysis(
         symbol=symbol,
         side=side,
         date_from=date_from,
         date_to=date_to,
         timezone_offset_hours=timezone_offset_hours,
+        db_path=db_path,
     )
 
 
@@ -29,12 +34,16 @@ def analyze_journal_behavior(
     symbol: str | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
+    *,
+    _context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Analyze subjective trade journals, recurring mistakes, and rule compliance metrics."""
+    db_path = (_context or {}).get("db_path")
     return svc_analyze_journal_behavior(
         symbol=symbol,
         date_from=date_from,
         date_to=date_to,
+        db_path=db_path,
     )
 
 
@@ -43,13 +52,37 @@ def diagnose_trading_issues(
     date_from: str | None = None,
     date_to: str | None = None,
     timezone_offset_hours: float | None = None,
+    *,
+    _context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Combine objective trade metrics and subjective journal evidence for personalized diagnosis."""
+    ctx = _context or {}
+    db_path = ctx.get("db_path")
+    raw_input = (ctx.get("raw_user_input") or "").strip()
+
+    # Guard against LLM hallucinating date_from/date_to or symbol when user asked broadly
+    eff_date_from = date_from
+    eff_date_to = date_to
+    eff_symbol = symbol
+    if raw_input:
+        has_date_mention = bool(
+            re.search(
+                r"(\d{4}[-/年]\d{1,2}|\d{1,2}月|今天|今日|本週|本月|昨天|去年|今年|最近\d+|近\d+)",
+                raw_input,
+            )
+        )
+        if not has_date_mention:
+            eff_date_from = None
+            eff_date_to = None
+        if eff_symbol and eff_symbol.strip().upper() not in raw_input.upper():
+            eff_symbol = None
+
     return svc_build_diagnosis_context(
-        symbol=symbol,
-        date_from=date_from,
-        date_to=date_to,
+        symbol=eff_symbol,
+        date_from=eff_date_from,
+        date_to=eff_date_to,
         timezone_offset_hours=timezone_offset_hours,
+        db_path=db_path,
     )
 
 
@@ -74,6 +107,7 @@ ANALYTICS_TOOL_SPECS: list[ToolSpec] = [
         },
         handler=analyze_trade_performance,
         requires_confirmation=False,
+        pass_context=True,
     ),
     ToolSpec(
         name="analyze_journal_behavior",
@@ -85,13 +119,14 @@ ANALYTICS_TOOL_SPECS: list[ToolSpec] = [
             "type": "object",
             "properties": {
                 "symbol": {"type": "string", "description": "選填，商品代碼"},
-                "date_from": {"type": "string", "description": "選填，起始日期 YYYY-MM-DD"},
-                "date_to": {"type": "string", "description": "選填，結束日期 YYYY-MM-DD"},
+                "date_from": {"type": "string", "description": "選填；若使用者未明確指定起始日期請省略，勿自行猜測日期"},
+                "date_to": {"type": "string", "description": "選填；若使用者未明確指定結束日期請省略，勿自行猜測日期"},
             },
             "required": [],
         },
         handler=analyze_journal_behavior,
         requires_confirmation=False,
+        pass_context=True,
     ),
     ToolSpec(
         name="diagnose_trading_issues",
@@ -103,13 +138,14 @@ ANALYTICS_TOOL_SPECS: list[ToolSpec] = [
             "type": "object",
             "properties": {
                 "symbol": {"type": "string", "description": "選填，商品代碼"},
-                "date_from": {"type": "string", "description": "選填，起始日期 YYYY-MM-DD"},
-                "date_to": {"type": "string", "description": "選填，結束日期 YYYY-MM-DD"},
+                "date_from": {"type": "string", "description": "選填；若使用者未明確指定起始日期請省略，勿自行猜測日期"},
+                "date_to": {"type": "string", "description": "選填；若使用者未明確指定結束日期請省略，勿自行猜測日期"},
                 "timezone_offset_hours": {"type": "number", "description": "選填，分析時區位移小時數"},
             },
             "required": [],
         },
         handler=diagnose_trading_issues,
         requires_confirmation=False,
+        pass_context=True,
     ),
 ]
