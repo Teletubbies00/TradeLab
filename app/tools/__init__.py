@@ -12,6 +12,7 @@ from app.tools.journal_tools import (
 )
 from app.tools.market_tools import (
     MARKET_TOOL_SPECS,
+    compare_backtest_runs,
     list_ohlcv_datasets,
     query_backtest_runs,
     run_fvg_backtest,

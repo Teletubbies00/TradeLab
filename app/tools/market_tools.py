@@ -4,6 +4,7 @@ from typing import Any
 
 from app.database import get_session_messages
 from app.services.backtest_engine import (
+    get_backtest_run as svc_get_backtest_run,
     list_backtest_runs as svc_list_backtest_runs,
     run_fvg_backtest as svc_run_fvg_backtest,
 )
@@ -255,6 +256,7 @@ def run_fvg_backtest(
     trades_list = res.get("trades", [])
     gross_sum = round(sum(float(t.get("gross_pnl", 0.0)) for t in trades_list), 2)
     cost_sum = round(sum(float(t.get("trading_cost", 0.0)) for t in trades_list), 2)
+    win_rate_str = f"{ov['win_rate']}%" if ov["win_rate"] is not None else "未定義"
     md = "\n".join(
         [
             f"### FVG 回踩策略回測摘要（Run #{res['run_id']}｜{ds['symbol']} {ds['timeframe']}）",
@@ -264,10 +266,11 @@ def run_fvg_backtest(
             f"| 進場設定 | {params['entry_mode']} ({params['entry_level']}) / {params['direction']} | 停利 {params['reward_risk_ratio']}R / 掛單效期 {params['order_expiry_bars']} 根 / 最大持有 {params['max_hold_bars']} 根 |",
             f"| 規格與成本 | 數量 {params['quantity']} / Buffer {params['stop_buffer_ticks']} ticks | Tick {params['tick_size']}/{params['tick_value']} / 單邊手續費 {params['fee_per_side']} / 滑價 {params['slippage_ticks']} ticks |",
             f"| 回測交易筆數 | {ov['total']} | 獲利 {ov['wins']} / 虧損 {ov['losses']} / 平手 {ov['breakeven']} |",
-            f"| 勝率 | {ov['win_rate'] if ov['win_rate'] is not None else '無'}% | 含平手於分母 |",
+            f"| 勝率 | {win_rate_str} | 含平手於分母 |",
             f"| 毛損益 / 交易成本 | {gross_sum} / {cost_sum} | {res['summary']['pnl_unit']} |",
             f"| 淨損益 | {ov['total_net_pnl']} | {res['summary']['pnl_unit']} |",
-            f"| Expectancy | {ov['expectancy'] if ov['expectancy'] is not None else '無'} | 每筆平均淨損益 |",
+            f"| 平均虧損 | {ov['avg_loss'] if ov['avg_loss'] is not None else 'null（無虧損交易）'} | 僅計虧損交易 |",
+            f"| Expectancy | {ov['expectancy'] if ov['expectancy'] is not None else '未定義'} | 每筆平均淨損益 |",
             f"| Profit Factor | {ov['profit_factor'] if ov['profit_factor'] is not None else '未定義'} | {ov.get('profit_factor_note') or '總獲利 / 總虧損'} |",
             f"| 最大已實現回撤 | {ov['max_drawdown']} | K 線內歧義事件：{res['summary']['ambiguous_bar_count']} 筆 |",
         ]
@@ -315,6 +318,164 @@ def query_backtest_runs(
         "count": len(compact),
         "runs": compact,
         "comparison_note": "以上為歷史策略回測結果，與使用者的真實交易紀錄完全隔離；若樣本數極少，不得宣稱已驗證策略長期有效性。",
+    }
+
+
+def _get_session_successful_backtest_run_ids(
+    session_id: str | None,
+    db_path: Path | str | None = None,
+) -> list[int]:
+    """Return ordered unique run IDs of successful run_fvg_backtest tool calls in the session."""
+    if not session_id:
+        return []
+    try:
+        msgs = get_session_messages(session_id=session_id, limit=150, db_path=db_path)
+    except Exception:
+        return []
+    ids: list[int] = []
+    for msg in msgs:
+        if msg.get("role") == "tool" and msg.get("tool_name") == "run_fvg_backtest":
+            raw_content = msg.get("content") or ""
+            try:
+                obs = json.loads(raw_content) if isinstance(raw_content, str) else raw_content
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if isinstance(obs, dict) and not obs.get("error") and obs.get("run_id"):
+                rid = int(obs["run_id"])
+                if rid not in ids:
+                    ids.append(rid)
+    return ids
+
+
+def compare_backtest_runs(
+    run_ids: list[int] | None = None,
+    *,
+    _context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Deterministically compare two persisted backtest runs from SQLite."""
+    ctx = _context or {}
+    db_path = ctx.get("db_path")
+    session_id = ctx.get("session_id")
+
+    target_ids: list[int] = []
+    if run_ids:
+        target_ids = [int(x) for x in run_ids][:2]
+    else:
+        session_ids = _get_session_successful_backtest_run_ids(session_id, db_path=db_path)
+        if len(session_ids) >= 2:
+            target_ids = session_ids[-2:]
+        elif session_id is None:
+            recent = svc_list_backtest_runs(limit=2, db_path=db_path)
+            target_ids = [int(r["id"]) for r in reversed(recent)]
+        else:
+            return {
+                "has_comparison": False,
+                "available_session_run_ids": session_ids,
+                "message": (
+                    f"目前此對話僅有 {len(session_ids)} 筆成功的回測紀錄（至少需要 2 筆才能比較），"
+                    "因此無法進行比較；系統不會自動執行額外回測。"
+                ),
+            }
+
+    if len(target_ids) < 2:
+        return {
+            "has_comparison": False,
+            "available_run_ids": target_ids,
+            "message": f"目前僅找到 {len(target_ids)} 筆回測紀錄（至少需要 2 筆才能比較），無法進行比較。",
+        }
+
+    runs: list[dict[str, Any]] = []
+    for rid in target_ids:
+        r = svc_get_backtest_run(rid, db_path=db_path)
+        if r is None:
+            return {
+                "has_comparison": False,
+                "message": f"找不到回測紀錄 Run #{rid}，無法進行比較。",
+            }
+        runs.append(r)
+
+    r1, r2 = runs[0], runs[1]
+
+    def _run_stats(r: dict[str, Any]) -> dict[str, Any]:
+        ov = r["summary"]["overall"]
+        trades = r.get("trades", [])
+        gross = round(sum(float(t.get("gross_pnl", 0.0)) for t in trades), 2)
+        cost = round(sum(float(t.get("trading_cost", 0.0)) for t in trades), 2)
+        p = r.get("parameters", {})
+        return {
+            "run_id": int(r["id"]),
+            "dataset_id": r.get("dataset_id"),
+            "symbol": r.get("symbol"),
+            "timeframe": r.get("timeframe"),
+            "parameters": p,
+            "total_trades": int(ov["total"]),
+            "wins": int(ov["wins"]),
+            "losses": int(ov["losses"]),
+            "breakeven": int(ov["breakeven"]),
+            "win_rate_str": f"{ov['win_rate']}%" if ov["win_rate"] is not None else "未定義",
+            "gross_pnl": gross,
+            "trading_cost": cost,
+            "net_pnl": float(ov["total_net_pnl"]),
+            "expectancy": ov["expectancy"],
+            "expectancy_str": str(ov["expectancy"]) if ov["expectancy"] is not None else "未定義",
+            "profit_factor_str": str(ov["profit_factor"]) if ov["profit_factor"] is not None else "未定義（無虧損交易）",
+            "avg_loss": ov["avg_loss"],
+            "avg_loss_str": str(ov["avg_loss"]) if ov["avg_loss"] is not None else "null（無虧損交易）",
+            "max_drawdown": float(ov["max_drawdown"]),
+            "signal_times": [t.get("signal_time") for t in trades],
+        }
+
+    s1 = _run_stats(r1)
+    s2 = _run_stats(r2)
+    same_dataset = s1["dataset_id"] == s2["dataset_id"]
+    same_signals = same_dataset and s1["signal_times"] == s2["signal_times"] and s1["total_trades"] > 0
+
+    param_keys = (
+        "direction", "entry_mode", "entry_level", "reward_risk_ratio",
+        "order_expiry_bars", "max_hold_bars", "stop_buffer_ticks",
+        "quantity", "tick_size", "tick_value", "fee_per_side", "slippage_ticks",
+    )
+    param_diffs = [
+        f"`{k}`: {s1['parameters'].get(k)} → {s2['parameters'].get(k)}"
+        for k in param_keys
+        if s1["parameters"].get(k) != s2["parameters"].get(k)
+    ]
+    diff_text = "、".join(param_diffs) if param_diffs else "參數完全相同"
+    cost_diff = round(s2["trading_cost"] - s1["trading_cost"], 2)
+    net_diff = round(s2["net_pnl"] - s1["net_pnl"], 2)
+
+    md_lines = [
+        f"### 回測結果比較（Run #{s1['run_id']} vs Run #{s2['run_id']}）",
+        "",
+        "| 指標 | Run #{0} | Run #{1} |".format(s1["run_id"], s2["run_id"]),
+        "|---|---:|---:|",
+        f"| 商品 / 週期 | {s1['symbol']} {s1['timeframe']} | {s2['symbol']} {s2['timeframe']} |",
+        f"| 停利 R 倍數 / 單邊手續費 | {s1['parameters'].get('reward_risk_ratio')}R / {s1['parameters'].get('fee_per_side')} | {s2['parameters'].get('reward_risk_ratio')}R / {s2['parameters'].get('fee_per_side')} |",
+        f"| 交易筆數 (勝/敗/平) | {s1['total_trades']} ({s1['wins']}/{s1['losses']}/{s1['breakeven']}) | {s2['total_trades']} ({s2['wins']}/{s2['losses']}/{s2['breakeven']}) |",
+        f"| 勝率 | {s1['win_rate_str']} | {s2['win_rate_str']} |",
+        f"| 毛損益 | {s1['gross_pnl']} | {s2['gross_pnl']} |",
+        f"| 交易成本（雙邊總計） | {s1['trading_cost']} | {s2['trading_cost']} |",
+        f"| 淨損益 | {s1['net_pnl']} | {s2['net_pnl']} |",
+        f"| Expectancy（期望值） | {s1['expectancy_str']} | {s2['expectancy_str']} |",
+        f"| Profit Factor | {s1['profit_factor_str']} | {s2['profit_factor_str']} |",
+        f"| 平均虧損 | {s1['avg_loss_str']} | {s2['avg_loss_str']} |",
+        f"| 最大已實現回撤 | {s1['max_drawdown']} | {s2['max_drawdown']} |",
+        "",
+        f"- **參數差異**：{diff_text}。",
+        f"- **成本與損益差異**：總交易成本差異 `{cost_diff:+}`（Run #{s1['run_id']} 為 {s1['trading_cost']}，Run #{s2['run_id']} 為 {s2['trading_cost']}）；淨損益差異 `{net_diff:+}`。",
+        f"- **樣本與研究限制**：{'兩次回測來自相同資料集與同一筆交易訊號，並非兩筆獨立市場樣本；' if same_signals else ''}僅各有 {s1['total_trades']} / {s2['total_trades']} 筆交易（樣本極少），**不足以證明策略長期有效**，且回測結果與真實交易紀錄完全隔離。",
+    ]
+
+    return {
+        "has_comparison": True,
+        "run_a": s1,
+        "run_b": s2,
+        "parameter_diffs": param_diffs,
+        "same_dataset": same_dataset,
+        "same_signals": same_signals,
+        "cost_diff": cost_diff,
+        "net_pnl_diff": net_diff,
+        "verified_backtest_comparison_markdown": "\n".join(md_lines),
     }
 
 
@@ -403,6 +564,28 @@ MARKET_TOOL_SPECS: list[ToolSpec] = [
             "required": [],
         },
         handler=query_backtest_runs,
+        requires_confirmation=False,
+        pass_context=True,
+    ),
+    ToolSpec(
+        name="compare_backtest_runs",
+        description=(
+            "從 SQLite 讀取兩筆實際保存的回測紀錄進行確定性數值比較（預設取同對話最近兩次成功回測），"
+            "輸出參數差異、毛損益、交易成本、淨損益、Expectancy、Profit Factor、平均虧損與樣本限制。"
+            "使用者要求比較前述或歷史回測時必須呼叫此工具。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "run_ids": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "選填，指定欲比較的兩筆回測 Run ID 清單；若省略則自動取本對話最近兩次成功回測。",
+                },
+            },
+            "required": [],
+        },
+        handler=compare_backtest_runs,
         requires_confirmation=False,
         pass_context=True,
     ),

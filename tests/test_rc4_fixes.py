@@ -194,6 +194,69 @@ class TestRC4Fixes(unittest.TestCase):
         tc = _to_traditional_chinese("记录策略假设与回测样本 `MNQ_15m` 净损益 230")
         self.assertEqual(tc, "記錄策略假設與回測樣本 `MNQ_15m` 淨損益 230")
 
+    def test_final_patch_backtest_comparison_two_datasets_and_zero_trades(self) -> None:
+        ohlcv_csv = (
+            "timestamp,open,high,low,close,volume\n"
+            "2026-12-11 09:00:00,298,300,296,299,100\n"
+            "2026-12-11 09:15:00,299,309,298,308,100\n"
+            "2026-12-11 09:30:00,308,312,304,310,100\n"
+            "2026-12-11 09:45:00,310,311,301,305,100\n"
+            "2026-12-11 10:00:00,305,310,304,309,100\n"
+            "2026-12-11 10:15:00,309,314,308,313,100\n"
+        )
+        import_ohlcv_csv(ohlcv_csv, symbol="MNQ", timeframe="15m", name="QA2_MNQ_15m", db_path=self.db_a)
+        s = create_session("Compare BT", db_path=self.db_a)
+        registry = create_default_registry()
+
+        # Insufficient runs (< 2) must report honestly without running new backtests
+        insufficient = registry.execute("compare_backtest_runs", {}, context={"session_id": s["id"], "db_path": self.db_a})
+        self.assertFalse(insufficient["has_comparison"])
+
+        import json
+        r1 = registry.execute(
+            "run_fvg_backtest",
+            {"dataset_name": "QA2_MNQ_15m", "direction": "LONG", "reward_risk_ratio": 2.0, "tick_size": 0.25, "tick_value": 0.5, "fee_per_side": 0.0},
+            context={"session_id": s["id"], "db_path": self.db_a},
+        )
+        append_message(session_id=s["id"], role="tool", tool_name="run_fvg_backtest", content=json.dumps(r1, ensure_ascii=False), db_path=self.db_a)
+        r2 = registry.execute(
+            "run_fvg_backtest",
+            {"reward_risk_ratio": 1.0, "fee_per_side": 1.5},
+            context={"session_id": s["id"], "db_path": self.db_a},
+        )
+        append_message(session_id=s["id"], role="tool", tool_name="run_fvg_backtest", content=json.dumps(r2, ensure_ascii=False), db_path=self.db_a)
+
+        comp1 = registry.execute("compare_backtest_runs", {}, context={"session_id": s["id"], "db_path": self.db_a})
+        self.assertTrue(comp1["has_comparison"])
+        self.assertEqual(comp1["run_a"]["gross_pnl"], 8.0)
+        self.assertEqual(comp1["run_a"]["net_pnl"], 8.0)
+        self.assertEqual(comp1["run_b"]["gross_pnl"], 4.0)
+        self.assertEqual(comp1["run_b"]["trading_cost"], 3.0)
+        self.assertEqual(comp1["run_b"]["net_pnl"], 1.0)
+        self.assertTrue(comp1["same_signals"])
+        md1 = comp1["verified_backtest_comparison_markdown"]
+        self.assertIn("null（無虧損交易）", md1)
+        self.assertIn("未定義（無虧損交易）", md1)
+        self.assertIn("相同資料集與同一筆交易訊號", md1)
+
+        # Second pair: non-default slippage + zero-trade backtest
+        r3 = registry.execute(
+            "run_fvg_backtest",
+            {"dataset_name": "QA2_MNQ_15m", "direction": "LONG", "reward_risk_ratio": 1.5, "fee_per_side": 2.0, "slippage_ticks": 1.0},
+            context={"session_id": s["id"], "db_path": self.db_a},
+        )
+        r4 = registry.execute(
+            "run_fvg_backtest",
+            {"dataset_name": "QA2_MNQ_15m", "direction": "LONG", "min_fvg_size": 50.0},
+            context={"session_id": s["id"], "db_path": self.db_a},
+        )
+        self.assertIn("| 勝率 | 未定義 |", r4["verified_backtest_markdown"])
+        self.assertNotIn("無%", r4["verified_backtest_markdown"])
+        comp2 = registry.execute("compare_backtest_runs", {"run_ids": [r3["run_id"], r4["run_id"]]}, context={"db_path": self.db_a})
+        self.assertEqual(comp2["run_b"]["gross_pnl"], 0.0)
+        self.assertEqual(comp2["run_b"]["net_pnl"], 0.0)
+        self.assertEqual(comp2["run_b"]["win_rate_str"], "未定義")
+
 
 if __name__ == "__main__":
     unittest.main()

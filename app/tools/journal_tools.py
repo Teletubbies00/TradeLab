@@ -265,7 +265,8 @@ JOURNAL_TOOL_SPECS: list[ToolSpec] = [
             "務必區分「操作指令」（如：幫我記錄、暫時不要關聯任何交易）與「實際交易事實」。"
             "若使用者未提及出場理由，exit_reason 必須省略或留空，不得將操作指令填入 exit_reason。"
             "若使用者明確提及策略（如 FVG 回踩）或錯誤（如提前進場），應精準擷取至 strategy_name 與 mistakes。"
-            "禁止自行推測或捏造使用者未提及的情緒、策略或錯誤；未知欄位請省略，followed_rules 未提及時設為 unknown。"
+            "禁止自行推測或捏造使用者未提及的情緒（例如未說「懊悔」就不得填入或宣稱使用者感到懊悔）、策略或錯誤；"
+            "AI 整理摘要必須明確區分「使用者自述」與「AI 整理」，不得將推論心理狀態當成使用者原話；未知欄位請省略，followed_rules 未提及時設為 unknown。"
         ),
         parameters={
             "type": "object",

@@ -125,7 +125,7 @@ SYSTEM_PROMPT = (
     "1. 必須優先使用提供的工具取得數據或建立草稿，不得心算或捏造數據、交易紀錄或回測結果。\n"
     "2. 缺少必要參數（例如只有總筆數沒有獲利筆數）時必須直接向使用者澄清，嚴禁猜測或填入相同數字；若使用者未指定商品或日期範圍，選填參數務必省略，嚴禁自行填入年份或日期。\n"
     "3. net_pnl、總淨損益、平均獲利/虧損與最大回撤皆為無單位原始數值，嚴禁自行加上「美元」、「USD」、「元」或「點」。\n"
-    "4. 區分客觀統計事實、使用者自述原因與待驗證假設；FVG 指 Fair Value Gap；無虧損樣本不代表風險控制良好或缺失。\n"
+    "4. 區分客觀統計事實、使用者自述原話與 AI 整理/待驗證假設，不得將自行推論的情緒（如懊悔）當成使用者原話；FVG 指 Fair Value Gap；無虧損樣本不代表風險控制良好或缺失。\n"
     "5. 取得工具結果後請直接整理重點回答，不要重複呼叫相同工具。本系統不提供即時買賣建議或自動下單。"
 )
 
@@ -554,6 +554,7 @@ def execute_agent(
         "run_fvg_research": "正在執行 FVG 型態統計研究...",
         "run_fvg_backtest": "正在執行 FVG 策略回測...",
         "query_backtest_runs": "正在查詢歷史回測紀錄...",
+        "compare_backtest_runs": "正在比較實際保存的回測紀錄...",
         "query_monitor_rules_and_status": "正在查詢市場監控規則與狀態...",
         "query_alert_history": "正在查詢型態通知歷史...",
         "prepare_alert_rule": "正在整理市場監控規則草稿...",
@@ -585,6 +586,29 @@ def execute_agent(
 
         if not raw_tool_calls:
             answer = message.get("content", "") or ""
+            if (
+                step_index == 1
+                and not all_tool_names
+                and "compare_backtest_runs" in selected_set
+                and active_max_steps > 1
+            ):
+                recovery_events.append(
+                    {
+                        "step": step_index,
+                        "type": "force_backtest_comparison_tool",
+                        "detail": "使用者要求比較回測但模型未呼叫工具，強制要求呼叫 compare_backtest_runs",
+                    }
+                )
+                steps_trace.append(step_trace)
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": "你剛才沒有呼叫任何工具。比較回測結果時嚴禁憑記憶回答，請立即呼叫 `compare_backtest_runs` 讀取實際保存的回測紀錄。",
+                    }
+                )
+                _emit_status("正在查詢實際回測紀錄以進行比較...")
+                continue
+
             if not answer.strip():
                 if not empty_retry_used and step_index < active_max_steps:
                     empty_retry_used = True
@@ -654,13 +678,37 @@ def execute_agent(
                 answer = f"{verified_diagnosis_md}\n\n---\n\n{answer}"
                 message["content"] = answer
             if verified_market_mds:
-                prefix_parts = [
-                    md for md in verified_market_mds
-                    if md.splitlines()[0] not in answer
-                ]
-                if prefix_parts:
-                    answer = "\n\n".join(prefix_parts) + f"\n\n---\n\n{answer}"
-                    message["content"] = answer
+                comp_mds = [m for m in verified_market_mds if "### 回測結果比較" in m]
+                if comp_mds:
+                    # Guard against LLM overwriting deterministic backtest comparison metrics
+                    bad_comp = bool(
+                        re.search(r"平均虧損[^\n]{0,20}\b0(?:\.0+)?\b", answer)
+                        or re.search(r"(?:Expectancy|期望值)[^\n]{0,20}未定義", answer)
+                    )
+                    if bad_comp:
+                        answer = (
+                            f"{comp_mds[-1]}\n\n"
+                            "> 註：已由後端確定性回測比較結果直接呈現數值，避免模型文字重寫誤差。"
+                        )
+                        message["content"] = answer
+                        recovery_events.append(
+                            {
+                                "step": step_index,
+                                "type": "backtest_comparison_consistency_guard",
+                                "detail": "模型文字與後端回測比較數值定義不一致，已切換為確定性比較摘要",
+                            }
+                        )
+                    elif comp_mds[-1].splitlines()[0] not in answer:
+                        answer = f"{comp_mds[-1]}\n\n---\n\n{answer}"
+                        message["content"] = answer
+                else:
+                    prefix_parts = [
+                        md for md in verified_market_mds
+                        if md.splitlines()[0] not in answer
+                    ]
+                    if prefix_parts:
+                        answer = "\n\n".join(prefix_parts) + f"\n\n---\n\n{answer}"
+                        message["content"] = answer
 
             answer, confirm_guard = _apply_false_confirmation_guard(
                 answer,
@@ -771,7 +819,11 @@ def execute_agent(
                             observation["verified_summary_markdown"]
                         )
                     if isinstance(observation, dict):
-                        for md_key in ("verified_research_markdown", "verified_backtest_markdown"):
+                        for md_key in (
+                            "verified_research_markdown",
+                            "verified_backtest_markdown",
+                            "verified_backtest_comparison_markdown",
+                        ):
                             if observation.get(md_key):
                                 verified_market_mds.append(str(observation[md_key]))
             except ToolParameterValidationError as error:

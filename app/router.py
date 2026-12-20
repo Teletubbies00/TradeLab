@@ -41,7 +41,7 @@ INTENT_TOOLS: dict[str, list[str]] = {
     ],
     "market_data": ["list_ohlcv_datasets"],
     "fvg_research": ["list_ohlcv_datasets", "run_fvg_research"],
-    "backtest": ["list_ohlcv_datasets", "run_fvg_backtest", "query_backtest_runs"],
+    "backtest": ["list_ohlcv_datasets", "run_fvg_backtest", "query_backtest_runs", "compare_backtest_runs"],
     "monitor": [
         "query_monitor_rules_and_status",
         "query_alert_history",
@@ -75,6 +75,7 @@ TOOL_TO_INTENT: dict[str, str] = {
     "run_fvg_research": "fvg_research",
     "run_fvg_backtest": "backtest",
     "query_backtest_runs": "backtest",
+    "compare_backtest_runs": "backtest",
     "query_monitor_rules_and_status": "monitor",
     "query_alert_history": "monitor",
     "prepare_alert_rule": "monitor",
@@ -88,7 +89,7 @@ INTENT_HINTS: dict[str, str] = {
     "strategy": "查詢或整理策略研究想法請使用 query_strategy_notes / get_strategy_note_detail / prepare_strategy_note / prepare_strategy_update；FVG 指 Fair Value Gap。",
     "market_data": "查詢已匯入之 OHLCV 行情資料集與可用時間範圍請呼叫 list_ohlcv_datasets。",
     "fvg_research": "執行 FVG 型態統計研究請先確認資料集（list_ohlcv_datasets）並呼叫 run_fvg_research；無資料時明確回報。",
-    "backtest": "執行或查詢 FVG 策略回測請使用 list_ohlcv_datasets / run_fvg_backtest / query_backtest_runs；無行情資料時不得捏造回測結果。",
+    "backtest": "執行或查詢 FVG 策略回測請使用 list_ohlcv_datasets / run_fvg_backtest / query_backtest_runs；若使用者要求比較前述或歷史回測結果，必須呼叫 compare_backtest_runs（嚴禁憑記憶抄寫前文數值）；無行情資料時不得捏造回測結果。",
     "monitor": "查詢或建立市場監控規則草稿請使用 query_monitor_rules_and_status / query_alert_history / prepare_alert_rule；建立草稿須由使用者確認。",
     "uncertain_clarify": "若使用者需求不明確或缺少關鍵參數，請先禮貌澄清；必要時僅可使用唯讀查詢工具。",
 }
@@ -289,6 +290,15 @@ def route_intent(
 
     if not is_write_intent and any(t in INTENT_TOOLS.get("strategy", []) for t in selected_tools):
         reasons.append("純查詢需求，僅提供唯讀工具")
+
+    if "backtest" in matched_intents and re.search(
+        r"(比較.*(回測|結果)|兩次回測|前述.*回測)", text, re.IGNORECASE
+    ):
+        selected_tools = [
+            t for t in ("compare_backtest_runs", "query_backtest_runs")
+            if available_tools is None or t in available_tools
+        ]
+        reasons.append("回測比較意圖，僅提供唯讀回測查詢與比較工具")
 
     hints = [INTENT_HINTS[i] for i in matched_intents if i in INTENT_HINTS]
     prompt_hint = "\n".join(f"- {h}" for h in hints)
