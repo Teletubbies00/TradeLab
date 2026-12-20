@@ -13,6 +13,7 @@ def prepare_strategy_note(
     note_type: str = "idea",
     title: str | None = None,
     symbol: str | None = None,
+    timeframe: str | None = None,
     strategy_name: str | None = None,
     summary: str | None = None,
     research_question: str | None = None,
@@ -36,6 +37,18 @@ def prepare_strategy_note(
     db_path = ctx.get("db_path")
     exact_raw_text = (ctx.get("raw_user_input") or "").strip() or raw_text
 
+    eff_conditions = (market_conditions or "").strip() or None
+    if timeframe and timeframe.strip():
+        tf_tag = f"時間級別: {timeframe.strip()}"
+        if not eff_conditions:
+            eff_conditions = tf_tag
+        elif timeframe.strip() not in eff_conditions:
+            eff_conditions = f"{tf_tag}；{eff_conditions}"
+
+    eff_tags = list(tags or [])
+    if timeframe and timeframe.strip() and timeframe.strip() not in eff_tags:
+        eff_tags.append(timeframe.strip())
+
     payload = {
         "note_type": note_type,
         "title": title,
@@ -44,7 +57,7 @@ def prepare_strategy_note(
         "raw_text": exact_raw_text,
         "summary": summary or "",
         "research_question": research_question,
-        "market_conditions": market_conditions,
+        "market_conditions": eff_conditions,
         "entry_rules": entry_rules,
         "exit_rules": exit_rules,
         "risk_rules": risk_rules,
@@ -53,7 +66,7 @@ def prepare_strategy_note(
         "research_result": research_result,
         "evidence_limitations": evidence_limitations,
         "evidence_sources": evidence_sources or [],
-        "tags": tags or [],
+        "tags": eff_tags,
         "status": status,
         "source": "chat",
     }
@@ -185,6 +198,7 @@ STRATEGY_TOOL_SPECS: list[ToolSpec] = [
                 },
                 "title": {"type": "string", "description": "選填，標題"},
                 "symbol": {"type": "string", "description": "選填，適用商品代碼"},
+                "timeframe": {"type": "string", "description": "選填，適用時間級別（如 15m、1h）"},
                 "strategy_name": {"type": "string", "description": "選填，策略名稱（FVG 指 Fair Value Gap）"},
                 "summary": {"type": "string", "description": "選填，AI 整理摘要"},
                 "research_question": {"type": "string", "description": "選填，研究問題"},

@@ -83,7 +83,7 @@ TOOL_TO_INTENT: dict[str, str] = {
 INTENT_HINTS: dict[str, str] = {
     "basic_calc": "若使用者提供獲利筆數與總交易筆數計算勝率，務必呼叫 calculate_win_rate；缺少任一數字時請直接詢問，不得猜測或填入相同數字。",
     "trade_stats": "查詢已儲存交易紀錄（筆數、總淨損益、勝率、商品或日期篩選）請呼叫 get_trade_statistics；進階指標（期望值、Profit Factor、回撤、時段）請呼叫 analyze_trade_performance。",
-    "diagnosis": "個人化診斷請務必重新呼叫 diagnose_trading_issues 取得最新統計（不可只沿用前文舊結論），區分客觀統計事實、使用者自述原因與待驗證假設，不得混用整體與分組統計。",
+    "diagnosis": "個人化診斷必須呼叫 diagnose_trading_issues 同時取得客觀交易統計與主觀交易日誌（不可只查詢客觀統計而忽略日誌，亦不可只沿用前文舊結論）。回答須明確區分：1. 實際交易統計、2. 使用者自述、3. 有證據支持的觀察、4. 尚未驗證的推測、5. 資料限制；不得混用整體與分組統計。",
     "journal": "記錄或查詢主觀交易日誌請使用 prepare_trade_journal / query_trade_journals / search_candidate_trades；不可將未知狀態視為未遵守規則。",
     "strategy": "查詢或整理策略研究想法請使用 query_strategy_notes / get_strategy_note_detail / prepare_strategy_note / prepare_strategy_update；FVG 指 Fair Value Gap。",
     "market_data": "查詢已匯入之 OHLCV 行情資料集與可用時間範圍請呼叫 list_ohlcv_datasets。",

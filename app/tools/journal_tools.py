@@ -1,3 +1,4 @@
+import re
 from typing import Any
 
 from app.services.journal_service import (
@@ -16,8 +17,11 @@ def search_candidate_trades(
     max_pnl: float | None = None,
     trade_id: int | None = None,
     limit: int = 10,
+    *,
+    _context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Search objective trades in SQLite to help link a journal entry."""
+    db_path = (_context or {}).get("db_path")
     trades = svc_search_candidate_trades(
         symbol=symbol,
         date=date,
@@ -26,6 +30,7 @@ def search_candidate_trades(
         max_pnl=max_pnl,
         trade_id=trade_id,
         limit=limit,
+        db_path=db_path,
     )
     return {
         "count": len(trades),
@@ -62,22 +67,64 @@ def prepare_trade_journal(
     db_path = ctx.get("db_path")
     exact_raw_text = (ctx.get("raw_user_input") or "").strip() or raw_text
 
+    # Extract explicit Chinese date (e.g. 2026 年 12 月 3 日) if model omitted journal_date
+    eff_date = journal_date
+    if not eff_date:
+        dm = re.search(r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日", exact_raw_text)
+        if dm:
+            eff_date = f"{int(dm.group(1)):04d}-{int(dm.group(2)):02d}-{int(dm.group(3)):02d}"
+
+    eff_emotion = emotion_state
+    if not eff_emotion and re.search(r"\bFOMO\b|害怕錯過", exact_raw_text, re.IGNORECASE):
+        eff_emotion = "FOMO"
+
+    eff_strategy = strategy_name
+    if not eff_strategy and re.search(r"\bFVG\b|Fair\s*Value\s*Gap", exact_raw_text, re.IGNORECASE):
+        eff_strategy = "FVG"
+
+    no_link_requested = bool(re.search(r"(不要關聯|不關聯|暫時不要關聯)", exact_raw_text))
+    eff_trade_ids: list[int] = [] if no_link_requested else list(trade_ids or [])
+
+    # Suggest a unique candidate link in the draft when user explicitly asked to link
+    if not no_link_requested and not eff_trade_ids and "關聯" in exact_raw_text:
+        side_filter = "SHORT" if re.search(r"做空|空單|SHORT", exact_raw_text, re.IGNORECASE) else (
+            "LONG" if re.search(r"做多|多單|LONG", exact_raw_text, re.IGNORECASE) else None
+        )
+        cands = svc_search_candidate_trades(
+            symbol=symbol,
+            date=eff_date,
+            side=side_filter,
+            limit=10,
+            db_path=db_path,
+        )
+        if len(cands) > 1:
+            loss_m = re.search(r"虧損\s*(\d+(?:\.\d+)?)", exact_raw_text)
+            win_m = re.search(r"獲利\s*(\d+(?:\.\d+)?)", exact_raw_text)
+            if loss_m:
+                target_pnl = -float(loss_m.group(1))
+                cands = [t for t in cands if abs(float(t["net_pnl"]) - target_pnl) < 1e-6]
+            elif win_m:
+                target_pnl = float(win_m.group(1))
+                cands = [t for t in cands if abs(float(t["net_pnl"]) - target_pnl) < 1e-6]
+        if len(cands) == 1:
+            eff_trade_ids = [int(cands[0]["id"])]
+
     payload = {
         "journal_type": journal_type,
         "title": title,
-        "journal_date": journal_date,
+        "journal_date": eff_date,
         "raw_text": exact_raw_text,
         "summary": summary or "",
         "symbol": symbol,
-        "strategy_name": strategy_name,
+        "strategy_name": eff_strategy,
         "entry_reason": entry_reason,
         "exit_reason": exit_reason,
-        "emotion_state": emotion_state,
+        "emotion_state": eff_emotion,
         "followed_rules": followed_rules,
         "mistakes": mistakes or [],
         "reflection": reflection,
         "tags": tags or [],
-        "trade_ids": trade_ids or [],
+        "trade_ids": eff_trade_ids,
         "source": "chat",
     }
 
@@ -154,6 +201,7 @@ JOURNAL_TOOL_SPECS: list[ToolSpec] = [
         },
         handler=search_candidate_trades,
         requires_confirmation=False,
+        pass_context=True,
     ),
     ToolSpec(
         name="prepare_trade_journal",
