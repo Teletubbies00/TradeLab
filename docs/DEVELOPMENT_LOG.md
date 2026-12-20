@@ -335,3 +335,12 @@
   - 本機與 `localhost/tradelab:v1.0.0-rc4` 容器內單元測試：**69 / 69 通過**（含 `tests/test_rc4_fixes.py` 雙庫並行隔離、多輪回測繼承等 5 項專項測試）。
   - 獨立 8 筆 `experiment_trades.csv` 資料庫 A3 Benchmark（[`tests/results/v1.0.0-rc4_qwen3_8b.json`](../tests/results/v1.0.0-rc4_qwen3_8b.json)）：**12 / 12 通過**（`db_source: a3_rc4_isolated.db`，T05–T11 全部正確反映 8 筆交易統計）。
   - 獨立容器（`127.0.0.1:18090`）真實 `qwen3:8b` `B01`–`B22` 與 2 項未使用過自然語言變體（`V01`、`V02`）全部通過，且重啟容器後資料持久化（日誌 3、策略 1、回測 3）完整保留。
+
+
+---
+
+## V1.0.0 正式發布封存（2026-12-20）
+
+- **正式版本**：`v1.0.0`（基於 `rc4-final` 經外部 QA 核准發布）
+- **正式映像**：`tradelab:v1.0.0`
+- **已知問題與研究限制**：已於 `README.md` 與 `CHANGELOG.md` 完整揭露（8B 模型文字偏差、非預設回測參數比較摘要聚焦主要欄位、日誌 AI 整理須經人工確認、樣本數與因果限制、OHLCV 盤中路徑限制、公開行情延遲、真實 Telegram Bot 線上送達尚未驗證）。

@@ -1,4 +1,4 @@
-# TradeLab AI Agent — Web API 規格（v0.4.0-m5）
+# TradeLab AI Agent — Web API 規格（v1.0.0）
 
 > 基底位址：`http://127.0.0.1:8000`（僅限本機存取，寫入端點啟用 Origin 來源檢查，拒絕非本機跨來源請求）。
 
