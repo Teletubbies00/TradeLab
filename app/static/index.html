@@ -342,8 +342,12 @@
                 <option value="LONG">多頭 (Bullish)</option>
                 <option value="SHORT">空頭 (Bearish)</option>
               </select>
-              <input type="number" id="fvg-res-min-size" value="0" min="0" step="0.25" class="input-sm" title="最小 FVG 大小" placeholder="最小大小" />
-              <input type="number" id="fvg-res-lookahead" value="20" min="1" max="500" class="input-sm" title="觀察期限 K 線數" placeholder="觀察期限" />
+              <label>最小 FVG 大小 (點數)
+                <input type="number" id="fvg-res-min-size" value="0" min="0" step="0.25" class="input-sm" title="最小 FVG 大小 (點數)" placeholder="0" />
+              </label>
+              <label>觀察期限 (K 棒數)
+                <input type="number" id="fvg-res-lookahead" value="20" min="1" max="500" class="input-sm" title="觀察期限 (K 棒數)" placeholder="20" />
+              </label>
               <input type="text" id="fvg-res-start" placeholder="起始時間 (選填)" class="input-sm" />
               <input type="text" id="fvg-res-end" placeholder="結束時間 (選填)" class="input-sm" />
               <button type="button" id="fvg-res-run-btn" class="btn btn-primary btn-sm">執行型態研究</button>
@@ -372,15 +376,15 @@
               </label>
               <label>進場模式
                 <select id="bt-entry-mode">
-                  <option value="limit_pullback">限價回踩成交</option>
-                  <option value="next_bar_open">訊號後下一根開盤成交</option>
+                  <option value="limit_pullback">限價回踩成交（無負向滑價）</option>
+                  <option value="next_bar_open">FVG 成立後下一根開盤市價成交（不適用回踩位置）</option>
                 </select>
               </label>
-              <label>回踩位置
+              <label>回踩位置 <span id="bt-entry-level-hint" class="help-text" style="font-size:11px;"></span>
                 <select id="bt-entry-level">
-                  <option value="mid_50">50% 中點</option>
-                  <option value="near">區間近端</option>
-                  <option value="far">區間遠端</option>
+                  <option value="near">0% 回補（首次觸及 FVG：多頭上界 / 空頭下界）</option>
+                  <option value="mid_50" selected>50% 回補（FVG 中點）</option>
+                  <option value="far">100% 回補（FVG 遠端：多頭下界 / 空頭上界，Buffer=0 將因零風險跳過）</option>
                 </select>
               </label>
               <label>停利 R 倍數 <input type="number" id="bt-rr" value="2.0" step="0.5" min="0.5" /></label>
@@ -490,7 +494,7 @@
               </select>
             </label>
             <label style="display:flex;align-items:center;gap:6px;margin-top:18px;">
-              <input type="checkbox" id="mon-enabled" checked /> 啟用規則
+              <input type="checkbox" id="mon-enabled" checked /> 自動監控開啟（背景 Worker 定期輪詢；關閉後仍可手動掃描）
             </label>
           </div>
           <div style="margin-top:10px;display:flex;gap:8px;align-items:center;">

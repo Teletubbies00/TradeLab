@@ -13,6 +13,7 @@ from typing import Any
 
 from app.database import initialize_database, open_connection
 from app.services.market_feeds import get_feed
+from app.services.ohlcv_service import get_ohlcv_dataset
 from app.services.pattern_detector import FVGPatternDetector
 from app.services.telegram_service import check_telegram_status, send_telegram_message
 
@@ -104,6 +105,24 @@ def _normalize_rule_fields(
         "notify_channel": clean_channel,
         "enabled": 1 if enabled else 0,
     }
+
+
+def _validate_rule_source_ref(
+    feed_type: str,
+    source_ref: str,
+    *,
+    db_path: Path | str | None = None,
+) -> None:
+    """Validate feed-specific source_ref at rule creation/update time."""
+    if feed_type == "replay":
+        if not source_ref or not str(source_ref).strip().isdigit():
+            raise ValueError("ReplayFeed 規則必須提供有效的 OHLCV 資料集 ID (source_ref)。")
+        ds_id = int(str(source_ref).strip())
+        if ds_id <= 0 or get_ohlcv_dataset(ds_id, db_path=db_path) is None:
+            raise ValueError(f"找不到 OHLCV 資料集 #{ds_id}，無法建立或更新回放規則。")
+    elif feed_type == "polling_csv":
+        if not source_ref or not str(source_ref).strip():
+            raise ValueError("PollingCsvFeed 規則必須提供 CSV 檔案路徑 (source_ref)。")
 
 
 def _row_to_rule(row: sqlite3.Row) -> dict[str, Any]:
@@ -203,6 +222,7 @@ def create_alert_rule(
         notify_channel=notify_channel,
         enabled=enabled,
     )
+    _validate_rule_source_ref(fields["feed_type"], fields["source_ref"], db_path=db_path)
     cursor_val = max(3, int(replay_cursor))
     now = _utc_now_iso()
     with open_connection(db_path=db_path) as conn:
@@ -292,6 +312,7 @@ def update_alert_rule(
         notify_channel=updates.get("notify_channel", existing["notify_channel"]),
         enabled=updates.get("enabled", existing["enabled"]),
     )
+    _validate_rule_source_ref(merged["feed_type"], merged["source_ref"], db_path=db_path)
     replay_cursor = max(3, int(updates.get("replay_cursor", existing["replay_cursor"])))
     now = _utc_now_iso()
     with open_connection(db_path=db_path) as conn:
@@ -453,6 +474,7 @@ def confirm_alert_rule_draft(
             ),
             enabled=overrides.get("enabled", payload.get("enabled", True)),
         )
+        _validate_rule_source_ref(merged["feed_type"], merged["source_ref"], db_path=db_path)
         now = _utc_now_iso()
         cur = conn.execute(
             """

@@ -104,11 +104,13 @@ class TestM6MonitorAlerts(unittest.TestCase):
         return int(res["dataset"]["id"])
 
     def test_rule_crud_and_enable_disable(self):
+        ds_id = self._import_fvg_replay_dataset()
         rule = create_alert_rule(
             name="MNQ 15m 多頭 FVG",
             symbol="MNQ",
             timeframe="15m",
             feed_type="replay",
+            source_ref=str(ds_id),
             direction="LONG",
             min_size=1.0,
             poll_interval_seconds=30,

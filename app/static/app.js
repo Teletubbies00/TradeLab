@@ -617,14 +617,26 @@
     document.querySelectorAll(".msg-more-menu").forEach((el) => el.classList.add("hidden"));
   });
 
-  function renderTrace(steps, metaText = "尚無執行紀錄") {
+  function renderTrace(steps, metaText = "尚無執行紀錄", recoveryEvents = []) {
     traceMetaEl.textContent = metaText;
     traceContentEl.innerHTML = "";
 
-    if (!steps || steps.length === 0) {
+    if ((!steps || steps.length === 0) && (!recoveryEvents || recoveryEvents.length === 0)) {
       traceContentEl.innerHTML =
         '<div class="empty-hint">傳送問題或點選任意 Agent 回覆，即可檢視對應的工具呼叫與執行追蹤。</div>';
       return;
+    }
+
+    if (recoveryEvents && recoveryEvents.length > 0) {
+      const recCard = document.createElement("div");
+      recCard.className = "trace-step";
+      recCard.innerHTML = `
+        <div class="trace-step-title">Recovery / Guardrail</div>
+        <div class="trace-block">
+          <pre class="trace-json">${escapeHtml(JSON.stringify(recoveryEvents, null, 2))}</pre>
+        </div>
+      `;
+      traceContentEl.appendChild(recCard);
     }
 
     steps.forEach((step) => {
@@ -851,7 +863,8 @@
         await loadSessions(requestSessionId);
         renderTrace(
           finalResult.steps,
-          `${finalResult.llm_calls} 次 LLM / ${finalResult.elapsed_seconds}s`
+          `${finalResult.llm_calls} 次 LLM / ${finalResult.elapsed_seconds}s`,
+          finalResult.recovery_events || []
         );
         chatStatusHint.textContent = `完成（${finalResult.elapsed_seconds}s，LLM 呼叫 ${finalResult.llm_calls} 次）`;
       }
@@ -2452,10 +2465,10 @@
     rules.forEach((r) => {
       const card = document.createElement("div");
       card.className = "journal-card";
-      const scanBtnLabel = r.feed_type === "replay" ? "回放下一根 K 線並掃描" : "立即掃描一次";
+      const scanBtnLabel = r.feed_type === "replay" ? "手動回放下一根並掃描" : "手動立即掃描一次";
       const statusBadge = r.enabled
-        ? '<span class="pill pill-ok">啟用中</span>'
-        : '<span class="pill pill-muted">已停用</span>';
+        ? '<span class="pill pill-ok">自動監控開啟</span>'
+        : '<span class="pill pill-muted">自動監控關閉（可手動掃描）</span>';
       card.innerHTML = `
         <div class="journal-card-head">
           <div>
@@ -2465,7 +2478,7 @@
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button type="button" class="btn btn-primary btn-xs mon-scan-btn">${scanBtnLabel}</button>
-            <button type="button" class="btn btn-secondary btn-xs mon-toggle-btn">${r.enabled ? "停用" : "啟用"}</button>
+            <button type="button" class="btn btn-secondary btn-xs mon-toggle-btn">${r.enabled ? "關閉自動監控" : "開啟自動監控"}</button>
             <button type="button" class="btn btn-secondary btn-xs mon-edit-btn">編輯</button>
             <button type="button" class="btn btn-ghost btn-xs mon-del-btn">刪除</button>
           </div>
@@ -2628,6 +2641,14 @@
     } catch (err) {
       msgEl.textContent = `儲存失敗：${err.message}`;
     }
+  });
+
+  document.getElementById("bt-entry-mode")?.addEventListener("change", (e) => {
+    const isOpenMode = e.target.value === "next_bar_open";
+    const levelSel = document.getElementById("bt-entry-level");
+    const hintEl = document.getElementById("bt-entry-level-hint");
+    if (levelSel) levelSel.disabled = isOpenMode;
+    if (hintEl) hintEl.textContent = isOpenMode ? "（下一根開盤模式不適用）" : "";
   });
 
   // 初始化啟動
